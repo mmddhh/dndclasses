@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v3-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v4-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -107,17 +107,20 @@ final class TectonicWorldAtlas {
                 if (rift == null && features.rift() != null && !map.nearSurfaceWater(features.rift().x(), features.rift().z())) {
                     rift = features.rift();
                 }
-                if (ridge == null && features.ridge() != null && features.ridge().height() > 90) ridge = features.ridge();
+                if (ridge == null) {
+                    var candidate = columns.tectonicRidge(x, z);
+                    if (candidate != null && candidate.height() > 90) ridge = candidate;
+                }
             }
         }
         if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
         if (rift != null) blockSample(dir, html, columns, "rift", "裂谷", rift.x(), rift.z());
         if (ridge != null) {
             blockSample(dir, html, columns, "ridge", "高山山脊", ridge.x(), ridge.z());
-            profile(html, columns, ridge.x(), ridge.z(), ridge.dx(), ridge.dz(), 105, "山脊纵截面");
+            profile(html, columns, ridge.x(), ridge.z(), ridge.dx(), ridge.dz(), (int) ridge.halfLength() + 24, "山脊纵截面");
             int x = (int) Math.round(ridge.x() - ridge.dz() * ridge.bend());
             int z = (int) Math.round(ridge.z() + ridge.dx() * ridge.bend());
-            profile(html, columns, x, z, -ridge.dz(), ridge.dx(), 42, "山脊横截面");
+            profile(html, columns, x, z, -ridge.dz(), ridge.dx(), (int) (ridge.halfWidth() * 1.5) + 16, "山脊横截面");
         }
         Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
     }

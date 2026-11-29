@@ -7,6 +7,8 @@ import mdh.dndclasses.worldgen.terrain.TerrainBiomeSource;
 import mdh.dndclasses.worldgen.terrain.WorldTopology;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.StructureTags;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
@@ -25,6 +27,8 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -61,6 +65,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     private static final BlockState SNOW = Blocks.SNOW_BLOCK.defaultBlockState();
     private static final BlockState ICE = Blocks.ICE.defaultBlockState();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final BlockState FOUNDATION = Blocks.COBBLESTONE.defaultBlockState();
 
     private volatile TerrainColumns columns;
 
@@ -137,6 +142,32 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     public void applyBiomeDecoration(net.minecraft.world.level.WorldGenLevel level,
                                      ChunkAccess chunk, StructureManager structureManager) {
         super.applyBiomeDecoration(level, chunk, structureManager);
+        if (!usesSnapshot() || !structureManager.shouldGenerateStructures()) return;
+        var registry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        var origin = chunk.getPos();
+        var villages = structureManager.startsForStructure(origin, structure -> registry.getResourceKey(structure)
+                .flatMap(registry::getHolder).filter(holder -> holder.is(StructureTags.VILLAGE)).isPresent());
+        var pos = new BlockPos.MutableBlockPos();
+        for (var village : villages) {
+            for (var piece : village.getPieces()) {
+                if (!(piece instanceof PoolElementStructurePiece house)
+                        || house.getElement().getProjection() != StructureTemplatePool.Projection.RIGID) continue;
+                var box = piece.getBoundingBox();
+                for (int z = Math.max(box.minZ(), origin.getMinBlockZ()); z <= Math.min(box.maxZ(), origin.getMaxBlockZ()); z++) {
+                    for (int x = Math.max(box.minX(), origin.getMinBlockX()); x <= Math.min(box.maxX(), origin.getMaxBlockX()); x++) {
+                        int floor = box.minY() + house.getGroundLevelDelta() - 1;
+                        if (floor <= level.getMinBuildHeight()
+                                || !level.getBlockState(pos.set(x, floor, z)).isSolidRender(level, pos)) continue;
+                        int y = floor - 1;
+                        while (y >= level.getMinBuildHeight() && level.isEmptyBlock(pos.set(x, y, z))) y--;
+                        if (y < level.getMinBuildHeight() || !level.getBlockState(pos).blocksMotion()) continue;
+                        for (int fillY = y + 1; fillY < floor; fillY++) {
+                            level.setBlock(pos.set(x, fillY, z), FOUNDATION, 2);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Override

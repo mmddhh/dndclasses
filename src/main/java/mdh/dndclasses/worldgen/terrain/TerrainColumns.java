@@ -52,6 +52,10 @@ public final class TerrainColumns {
         return details.at(x, z);
     }
 
+    TectonicDetails.Ridge tectonicRidge(int x, int z) {
+        return details.ridgeAt(x, z);
+    }
+
     public boolean isCave(int x, int y, int z, Column column) {
         return y >= MIN_Y + 7 && y <= column.ground() - column.caveCover() && density.isCave(x, y, z);
     }
@@ -70,9 +74,10 @@ public final class TerrainColumns {
             boolean bank = sample.bank(), mouth = false;
             if (water < ground && !bank) {
                 var features = details.at(x, z);
-                if (features.ridge() != null) {
-                    ground = Math.min(MAX_Y, ground + (int) Math.round(features.ridge().rise(x, z) * sample.buffer()));
-                }
+                var ridge = details.ridgeAt(x, z);
+                double foot = TectonicDetails.foothill(ground);
+                double replacement = ridge == null ? foot : ridge.elevation(x, z, foot);
+                ground += (int) Math.round((replacement - ground) * sample.buffer());
                 if (features.rift() != null && sample.buffer() == 1 && !snapshot.nearSurfaceWater(x, z)) {
                     ground -= features.rift().incision(x, z);
                 }

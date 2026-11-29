@@ -22,7 +22,9 @@ public final class TectonicSnapshot {
     private final float[] height;
     private final short[] water;
     private final byte[] direction, width, surface;
-    private final short[] riverIndex;
+    private final int[] riverIndex;
+    private final byte[] incoming;
+    private final short[] fill;
     private final boolean[] shoreIndex;
     private static final int BANK_WIDTH = 4;
     private static final double INV_CELL = 1.0 / 32;
@@ -49,8 +51,17 @@ public final class TectonicSnapshot {
         this.width = width;
         this.surface = surface;
         int side = topology.gridSize();
-        riverIndex = new short[height.length];
+        riverIndex = new int[height.length];
+        incoming = new byte[height.length];
+        fill = water.clone();
         shoreIndex = new boolean[height.length];
+        for (int i = 0; i < direction.length; i++) {
+            int d = direction[i];
+            if (d < 0) continue;
+            int j = neighbor(side, i, DX[d], DZ[d]);
+            incoming[j] = incoming[j] == 0 ? (byte) (d + 1) : -1;
+        }
+        prepareFill(side);
         for (int i = 0; i < direction.length; i++) {
             int east = neighbor(side, i, 1, 0), south = neighbor(side, i, 0, 1);
             if (surface[i] != surface[east] || surface[i] != surface[south]) {
@@ -60,12 +71,59 @@ public final class TectonicSnapshot {
             }
             int d = direction[i];
             if (d < 0) continue;
-            for (int z = Math.min(0, DZ[d]); z <= Math.max(0, DZ[d]); z++) {
-                for (int x = Math.min(0, DX[d]); x <= Math.max(0, DX[d]); x++) {
+            for (int z = Math.min(0, DZ[d]) - 1; z <= Math.max(0, DZ[d]) + 1; z++) {
+                for (int x = Math.min(0, DX[d]) - 1; x <= Math.max(0, DX[d]) + 1; x++) {
                     int j = neighbor(side, i, x, z);
-                    riverIndex[j] |= (short) (1 << ((1 - z) * 3 + 1 - x));
+                    riverIndex[j] |= 1 << ((2 - z) * 5 + 2 - x);
                 }
             }
+        }
+    }
+
+    private void prepareFill(int side) {
+        int[] queue = new int[height.length];
+        boolean[] seen = new boolean[height.length];
+        // Equal-level connected basin cells share one stage. Separate perched basins
+        // retain their own spill elevations.
+        for (int start = 0; start < height.length; start++) {
+            if (surface[start] != 2 || seen[start]) continue;
+            int end = 1;
+            queue[0] = start;
+            seen[start] = true;
+            int stage = water[start];
+            for (int at = 0; at < end; at++) {
+                int i = queue[at];
+                for (int d = 0; d < SIDE_X.length; d++) {
+                    int j = neighbor(side, i, SIDE_X[d], SIDE_Z[d]);
+                    if (surface[j] == 2 && !seen[j] && water[j] == water[start]) {
+                        seen[j] = true;
+                        queue[end++] = j;
+                    } else if (surface[j] != 2) {
+                        stage = Math.min(stage, level(height[j]));
+                    }
+                }
+            }
+            for (int at = 0; at < end; at++) fill[queue[at]] = (short) Math.max(-59, stage);
+        }
+        int count = 0;
+        for (int i = 0; i < height.length; i++) {
+            if (surface[i] != 0 || direction[i] < 0) queue[count++] = i;
+            if (surface[i] == 0) fill[i] = (short) Math.max(-59, level(height[i]) - 3);
+        }
+        for (int at = 0; at < count; at++) {
+            int j = queue[at];
+            for (int d = 0; d < DX.length; d++) {
+                int i = neighbor(side, j, -DX[d], -DZ[d]);
+                if (surface[i] != 0 || direction[i] != d) continue;
+                fill[i] = (short) Math.min(fill[i], fill[j] + 12);
+                queue[count++] = i;
+            }
+        }
+        for (int at = count - 1; at >= 0; at--) {
+            int i = queue[at], d = direction[i];
+            if (d < 0 || surface[i] != 0) continue;
+            int j = neighbor(side, i, DX[d], DZ[d]);
+            if (surface[j] == 0) fill[j] = (short) Math.min(fill[j], fill[i]);
         }
     }
 
@@ -213,49 +271,76 @@ public final class TectonicSnapshot {
         int basin = (int) (baseline >> 32);
         if (basin == 1) return new Sample(ground, SEA, false, true, ground >= SEA - 5, 0);
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
-        int riverWater = Integer.MAX_VALUE, depth = 1;
-        double edge = 32;
+        int riverWater = DRY, bed = ground, bank = ground, bankFloor = ground;
+        double edge = 32, riverDistance = Double.POSITIVE_INFINITY;
         for (int candidates = riverIndex[nearest]; candidates != 0; candidates &= candidates - 1) {
             int bit = Integer.numberOfTrailingZeros(candidates);
-            int dx = bit % 3 - 1, dz = bit / 3 - 1;
+            int dx = bit % 5 - 2, dz = bit / 5 - 2;
             int i = neighbor(side, nearest, dx, dz), d = direction[i];
             int rx = (wx & 31) - 16 - dx * 32, rz = (wz & 31) - 16 - dz * 32;
             int sx = DX[d], sz = DZ[d];
-            double t = Math.max(0, Math.min(1, (rx * sx + rz * sz) * INV_CELL / (sx * sx + sz * sz)));
-            double ex = rx - t * sx * 32, ez = rz - t * sz * 32;
+            if (rx < Math.min(0, sx * 32) - 46 || rx > Math.max(0, sx * 32) + 46
+                    || rz < Math.min(0, sz * 32) - 46 || rz > Math.max(0, sz * 32) + 46) continue;
+            int j = neighbor(side, i, sx, sz);
+            int from = incoming[i] > 0 ? incoming[i] - 1 : d;
+            int to = incoming[j] > 0 && direction[j] >= 0 ? direction[j] : d;
+            double mx = 12.0 * (DX[from] + sx), mz = 12.0 * (DZ[from] + sz);
+            double nx = 12.0 * (DX[to] + sx), nz = 12.0 * (DZ[to] + sz);
+            double ax = mx + nx - 64 * sx, az = mz + nz - 64 * sz;
+            double bx = 96 * sx - 2 * mx - nx, bz = 96 * sz - 2 * mz - nz;
+            double t = clamp((rx * sx + rz * sz) * INV_CELL / (sx * sx + sz * sz));
+            for (int step = 0; step < 4; step++) {
+                double ex = ((ax * t + bx) * t + mx) * t - rx;
+                double ez = ((az * t + bz) * t + mz) * t - rz;
+                double vx = (3 * ax * t + 2 * bx) * t + mx, vz = (3 * az * t + 2 * bz) * t + mz;
+                t = clamp(t - (ex * vx + ez * vz) / Math.max(128, vx * vx + vz * vz
+                        + ex * (6 * ax * t + 2 * bx) + ez * (6 * az * t + 2 * bz)));
+            }
+            double ex = rx - ((ax * t + bx) * t + mx) * t;
+            double ez = rz - ((az * t + bz) * t + mz) * t;
             // Some reaches widen on only one side into a shallow backwater.
             int form = (i * 0x9e3779b9) >>> 27;
-            double bay = form < 5 && (ex * sz - ez * sx >= 0) == ((form & 1) == 0)
-                    ? Math.max(0, 1 - 9 * (t - 0.54) * (t - 0.54)) * 4 : 0;
-            double radius = Math.min(11, width[i] + bay);
+            double bulge = 4 * t * (1 - t);
+            double across = (ex * sz - ez * sx) / Math.sqrt(sx * sx + sz * sz);
+            double bay = form < 5 ? clamp(0.5 + ((form & 1) == 0 ? across : -across) / 8)
+                    * bulge * bulge * 4 : 0;
+            int endWidth = width[j] > 0 ? width[j] : width[i];
+            double radius = Math.min(12, lerp(width[i], endWidth, t * t * (3 - 2 * t)) + bay);
             double squared = ex * ex + ez * ez;
-            if (squared >= 16 * 16) continue;
-            edge = Math.min(edge, Math.sqrt(squared) - radius);
-            if (squared > radius * radius) continue;
-            int j = neighbor(side, i, sx, sz);
-            int end = water[j] == DRY ? level(height[j] - 2) : water[j] - (surface[j] == 0 ? 2 : 0);
-            riverWater = Math.min(riverWater, (int) Math.round(lerp(water[i] - (surface[i] == 0 ? 2 : 0), end, t)));
-            depth = Math.max(depth, 1 + (int) Math.round((1 - squared / (radius * radius)) * (2 + width[i] * 0.45)));
+            double distance = Math.sqrt(squared) - radius;
+            if (distance > 30) continue;
+            edge = Math.min(edge, distance);
+            int stage = (int) Math.round(lerp(fill[i], fill[j], t));
+            if (distance <= 0) {
+                int depth = 1 + (int) Math.round((1 - squared / (radius * radius)) * (2 + radius * 0.45));
+                if (squared < riverDistance) {
+                    riverDistance = squared;
+                    riverWater = stage;
+                    bed = Math.max(-63, stage - depth);
+                }
+            } else {
+                // Match undisturbed terrain progressively, preserving a shallow bench at the waterline.
+                int grade = stage + (int) Math.ceil(distance * 0.70 + Math.max(0, distance - 6)
+                        * Math.max(0, ground - stage - 21) / 24);
+                bank = Math.min(bank, grade);
+                if (distance <= 5) {
+                    // The shaped terrace is part of the container, including on the inside of a bend.
+                    int floor = stage + 2 - (int) (distance / 2);
+                    bankFloor = Math.max(bankFloor, floor);
+                }
+            }
         }
-        boolean river = riverWater != Integer.MAX_VALUE;
-        if (basin != 0 || river) {
-            int wet = basin != 0 ? basin - 70 : riverWater;
-            // Cap the water itself at the uncarved four-neighbor terrain. Keep connected lake
-            // interiors level; only their outlet and shore columns need the dry-ground cap.
-            for (int d = 0; d < SIDE_X.length; d++) {
-                long adjacent = baseline(topology.wrap(wx + SIDE_X[d]), topology.wrap(wz + SIDE_Z[d]));
-                int cover = (int) (adjacent >> 32);
-                if (cover == 0 || basin == 0 && cover != 1) wet = Math.min(wet, (int) adjacent - 1);
-            }
-            if (river && basin == 0) {
-                wet = Math.min(wet, ground - 1);
-                return new Sample(Math.max(-63, wet - depth), wet, true, false, true, 0);
-            }
+        if (basin != 0) {
+            int wet = basin - 70;
             return new Sample(Math.min(ground, wet - 1), wet, false, false, true, 0);
         }
+        if (riverWater != DRY) {
+            return new Sample(bed, riverWater, true, false, true, 0);
+        }
         boolean shore = shoreIndex[nearest] && lakeMargin(wx, wz);
-        return new Sample(ground, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
-                : Math.min(1, Math.max(0, (edge - BANK_WIDTH) / Math.max(1, 12 - edge + 1))));
+        int shaped = bank + Math.max(0, bankFloor - ground);
+        return new Sample(shaped, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
+                : clamp((edge - BANK_WIDTH) / 26));
     }
 
     int naturalGround(int x, int z) {
@@ -291,11 +376,15 @@ public final class TectonicSnapshot {
             double wc = surface[c] == 2 ? w2 : 0, wd = surface[d] == 2 ? w3 : 0;
             double total = wa + wb + wc + wd;
             if (total + shoreNoise(x, z) * 0.16 > 0.52) {
-                kind = 70 + (int) Math.round((water[a] * wa + water[b] * wb + water[c] * wc + water[d] * wd) / total);
+                int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
+                int stage = fill[dominant];
+                if (ground < stage) kind = 70 + stage;
             }
         }
         return ((long) kind << 32) | (ground & 0xffffffffL);
     }
+
+    private static double clamp(double t) { return Math.min(1, Math.max(0, t)); }
 
     private boolean lakeMargin(int x, int z) {
         for (int d = 0; d < SIDE_X.length; d++) {

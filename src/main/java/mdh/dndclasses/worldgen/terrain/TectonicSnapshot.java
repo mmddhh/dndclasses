@@ -337,8 +337,10 @@ public final class TectonicSnapshot {
         if (riverWater != DRY) {
             return new Sample(bed, riverWater, true, false, true, 0);
         }
-        boolean shore = shoreIndex[nearest] && lakeMargin(wx, wz);
+        int shoreStage = shoreIndex[nearest] ? shoreStage(wx, wz) : DRY;
+        boolean shore = shoreStage != DRY;
         int shaped = bank + Math.max(0, bankFloor - ground);
+        if (shore) shaped = Math.max(shaped, shoreStage);
         return new Sample(shaped, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
                 : clamp((edge - BANK_WIDTH) / 26));
     }
@@ -386,12 +388,18 @@ public final class TectonicSnapshot {
 
     private static double clamp(double t) { return Math.min(1, Math.max(0, t)); }
 
-    private boolean lakeMargin(int x, int z) {
+    private int shoreStage(int x, int z) {
+        int stage = DRY;
         for (int d = 0; d < SIDE_X.length; d++) {
-            if (baseline(topology.wrap(x + SIDE_X[d] * BANK_WIDTH),
-                    topology.wrap(z + SIDE_Z[d] * BANK_WIDTH)) >> 32 != 0) return true;
+            for (int distance = 1; distance <= BANK_WIDTH; distance++) {
+                int kind = (int) (baseline(topology.wrap(x + SIDE_X[d] * distance),
+                        topology.wrap(z + SIDE_Z[d] * distance)) >> 32);
+                if (kind == 0) continue;
+                stage = Math.max(stage, kind == 1 ? SEA : kind - 70);
+                break;
+            }
         }
-        return false;
+        return stage;
     }
 
     private static double shoreNoise(int x, int z) {

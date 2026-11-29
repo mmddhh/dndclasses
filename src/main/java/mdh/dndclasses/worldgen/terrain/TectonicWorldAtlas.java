@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v4-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v5-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -86,7 +86,10 @@ final class TectonicWorldAtlas {
         int side = map.gridSide(), river = -1, lake = -1;
         for (int i = 0; i < side * side && (river < 0 || lake < 0); i++) {
             if (river < 0 && map.riverRadius(i) >= 7 && !map.oceanCell(i) && !map.lakeCell(i)) river = i;
-            if (lake < 0 && map.lakeCell(i)) lake = i;
+            if (lake < 0 && map.lakeCell(i)) {
+                var candidate = map.sample(i % side * 32 + 16, i / side * 32 + 16);
+                if (candidate.water() > candidate.ground() && !candidate.river() && !candidate.ocean()) lake = i;
+            }
         }
         if (river >= 0) {
             int d = map.riverDirection(river);

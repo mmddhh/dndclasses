@@ -49,7 +49,9 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     public TerrainColumns bindWorld(long seed, java.nio.file.Path saveRoot) {
         if (usesWorldSeed()) {
-            columns = new TerrainColumns(seed, TectonicSnapshot.loadOrGenerate(saveRoot, seed));
+            TectonicSnapshot map = TectonicSnapshot.loadOrGenerate(saveRoot, seed);
+            columns = new TerrainColumns(seed, map);
+            TectonicWorldAtlas.schedule(saveRoot, seed, map);
         }
         return columnsForSeed(seed);
     }

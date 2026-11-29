@@ -1021,7 +1021,7 @@ public final class TectonicPrototype {
     }
 
     private record Region(int x, int z, int width, int height) {}
-    private static final int TILE_CELLS = 128;
+    static final int TILE_CELLS = 128;
 
     @FunctionalInterface
     private interface MapPainter {
@@ -1136,8 +1136,17 @@ public final class TectonicPrototype {
     }
 
     private static void writeDetailPage(Path dir, long[] seeds, double land, boolean fineOnly, int steps) throws IOException {
+        writeDetailPage(dir, seeds, land, fineOnly, steps, false);
+    }
+
+    static void writeSnapshotPage(Path dir, long seed) throws IOException {
+        writeDetailPage(dir, new long[]{seed}, 0.60, true, 15, true);
+    }
+
+    private static void writeDetailPage(Path dir, long[] seeds, double land, boolean fineOnly, int steps,
+                                        boolean finalOnly) throws IOException {
         var stepOptions = new StringBuilder();
-        for (int step = 0; step < steps; step += 18) {
+        for (int step = 0; !finalOnly && step < steps; step += 18) {
             stepOptions.append("<option>%02d</option>".formatted(step));
         }
         stepOptions.append("<option selected>%02d</option>".formatted(steps));
@@ -1224,6 +1233,7 @@ public final class TectonicPrototype {
                   const tileSize = %d;
                   const fineSide = %d;
                   const fineOnly = %s;
+                  const finalOnly = %s;
                   const layers = {
                     terrain: ['', '蓝色为海洋，绿色为低地，棕灰色为高地，白色为高山。'],
                     plates: ['-plates', '每种颜色代表一个板块编号。'],
@@ -1234,6 +1244,12 @@ public final class TectonicPrototype {
                   const seed = document.getElementById('seed');
                   const step = document.getElementById('step');
                   const layer = document.getElementById('layer');
+                  if (finalOnly) {
+                    for (const option of [...layer.options]) {
+                      if (!['terrain', 'drainage'].includes(option.value)) option.remove();
+                    }
+                    layers.drainage[1] = '最终水文（第 15 轮）。浅蓝线为河道，亮蓝色块为湖泊，深蓝为海洋。';
+                  }
                   function refresh() {
                     const [suffix, legend] = layers[layer.value];
                     step.disabled = layer.value === 'drainage';
@@ -1309,7 +1325,7 @@ public final class TectonicPrototype {
                 </script>
                 </html>
                 """.formatted(land * 100, seedOptions, stepOptions, fineDirectories, tileDirectories, TILE_CELLS,
-                        WorldTopology.DEFAULT_SIDE / 32, fineOnly));
+                        WorldTopology.DEFAULT_SIDE / 32, fineOnly, finalOnly));
     }
 
     private static String detailSeedPath(int index, long seed) {

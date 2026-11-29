@@ -25,6 +25,15 @@ public final class TectonicSnapshot {
 
     public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank) {}
 
+    int gridSide() { return topology.gridSize(); }
+    float elevation(int cell) { return height[cell]; }
+    boolean oceanCell(int cell) { return surface[cell] == 1; }
+    boolean lakeCell(int cell) { return surface[cell] == 2; }
+    int riverRadius(int cell) { return width[cell]; }
+    int riverDirection(int cell) { return direction[cell]; }
+    static int riverDx(int direction) { return DX[direction]; }
+    static int riverDz(int direction) { return DZ[direction]; }
+
     private TectonicSnapshot(WorldTopology topology, float[] height, short[] water,
                              byte[] direction, byte[] width, byte[] surface) {
         this.topology = topology;

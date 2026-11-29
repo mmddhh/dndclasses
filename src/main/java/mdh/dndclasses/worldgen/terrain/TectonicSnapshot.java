@@ -21,7 +21,7 @@ public final class TectonicSnapshot {
     private final short[] water;
     private final byte[] direction, width, surface;
 
-    public record Sample(int ground, int water, boolean river, boolean ocean) {}
+    public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank) {}
 
     private TectonicSnapshot(WorldTopology topology, float[] height, short[] water,
                              byte[] direction, byte[] width, byte[] surface) {
@@ -144,22 +144,37 @@ public final class TectonicSnapshot {
     }
 
     public Sample sample(int x, int z) {
+        Sample column = sampleWater(x, z);
+        if (column.water != DRY) return column;
+        // Contain source blocks with a solid, one-block rim only where the natural bank is too low.
+        int rim = DRY;
+        rim = bankHeight(rim, sampleWater(x - 1, z));
+        rim = bankHeight(rim, sampleWater(x + 1, z));
+        rim = bankHeight(rim, sampleWater(x, z - 1));
+        rim = bankHeight(rim, sampleWater(x, z + 1));
+        return rim < column.ground ? column : new Sample(rim, DRY, false, false, true);
+    }
+
+    private static int bankHeight(int ground, Sample adjacent) {
+        return adjacent.water != DRY
+                ? Math.max(ground, adjacent.water) : ground;
+    }
+
+    private Sample sampleWater(int x, int z) {
         int cell = topology.cellSize(), side = topology.gridSize();
         int wx = topology.wrap(x), wz = topology.wrap(z);
         int nearest = wz / cell * side + wx / cell;
         int ax = topology.wrap(wx - cell / 2), az = topology.wrap(wz - cell / 2);
         int a = az / cell * side + ax / cell;
         double tx = (ax % cell) / (double) cell, tz = (az % cell) / (double) cell;
-        int ground = level(lerp(lerp(height[a], height[neighbor(side, a, 1, 0)], tx),
-                lerp(height[neighbor(side, a, 0, 1)], height[neighbor(side, a, 1, 1)], tx), tz));
-        int wet = surface[nearest] == 0 ? DRY : water[nearest];
+        int b = neighbor(side, a, 1, 0), c = neighbor(side, a, 0, 1), d0 = neighbor(side, a, 1, 1);
+        double elevation = interpolate(height[a], height[b], height[c], height[d0], tx, tz);
+        boolean touchesOcean = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d0] == 1;
+        boolean ocean = touchesOcean && interpolate(coast(a), coast(b), coast(c), coast(d0), tx, tz) < 0;
+        int ground = level(elevation);
+        int wet = ocean ? SEA : surface[nearest] == 2 ? water[nearest] : DRY;
         if (wet != DRY) ground = Math.min(ground, wet - 1);
-        else {
-            if (surface[neighbor(side, nearest, 1, 0)] == 1 || surface[neighbor(side, nearest, -1, 0)] == 1
-                    || surface[neighbor(side, nearest, 0, 1)] == 1 || surface[neighbor(side, nearest, 0, -1)] == 1) {
-                ground = Math.max(ground, SEA);
-            }
-        }
+        else if (touchesOcean) ground = Math.max(ground, SEA);
         boolean river = false;
         int riverWater = DRY;
         for (int dz = -1; dz <= 1; dz++) {
@@ -181,7 +196,16 @@ public final class TectonicSnapshot {
             wet = riverWater;
             ground = Math.min(ground, wet - 2);
         }
-        return new Sample(ground, wet, river && surface[nearest] == 0, surface[nearest] == 1);
+        return new Sample(ground, wet, river && !ocean && surface[nearest] != 2, ocean, false);
+    }
+
+    // Non-ocean lowlands remain dry across the continuous shoreline contour.
+    private double coast(int cell) {
+        return surface[cell] == 1 ? Math.min(-0.5, height[cell]) : Math.max(0.5, height[cell]);
+    }
+
+    private static double interpolate(double a, double b, double c, double d, double x, double z) {
+        return lerp(lerp(a, b, x), lerp(c, d, x), z);
     }
 
     private static double lerp(double a, double b, double t) { return a + (b - a) * t; }

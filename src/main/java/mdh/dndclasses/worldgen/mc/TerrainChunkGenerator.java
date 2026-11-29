@@ -193,6 +193,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private static BlockState groundState(TerrainColumns.Column column, int x, int z) {
+        if (column.bank()) return STONE;
         if (column.river() || column.ground() < SEA_LEVEL - 2) {
             return GRAVEL;
         }

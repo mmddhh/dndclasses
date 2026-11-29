@@ -1154,7 +1154,9 @@ public final class TectonicPrototype {
                   a { color: #a4daf3; }
                   select { font: inherit; }
                   dialog { width: min(90vw, 64rem); background: #17232a; color: #edf3f5; }
-                  dialog img { width: auto; max-width: 100%%; margin: 0 auto; }
+                  dialog img { width: auto; max-width: 100%%; margin: 0 auto; cursor: crosshair; }
+                  [data-grid="32"] > a:first-of-type { position: relative; display: block; }
+                  .map-origin { position: absolute; inset: 0 auto auto 0; background: #17232a; color: white; pointer-events: none; }
                 </style>
                 <h1>地形采样对照</h1>
                 <p>初始陆地目标 %.0f%% · 世界边长 62,720 方块</p>
@@ -1170,6 +1172,7 @@ public final class TectonicPrototype {
                   <option value="drainage">最终水文</option>
                 </select></label>
                 <p id="legend"></p>
+                <p>↑ 北（−Z） · → 东（+X） · 左上角是 (0, 0)。经过图幅中线后，游戏坐标从 +31,359 环绕至 −31,360。</p>
                 <main>
                   <section data-grid="256"><h2>256 方块 / 格</h2>
                     <a><img alt="256 方块网格的地形图"></a>
@@ -1184,7 +1187,7 @@ public final class TectonicPrototype {
                     <p><a class="summary">统计</a> · 980 × 980 采样格</p>
                   </section>
                   <section data-grid="32" hidden><h2>32 方块 / 格</h2>
-                    <a><img alt="32 方块网格的地形图"></a>
+                    <a><img alt="32 方块网格的地形图"><span class="map-origin">(0, 0)</span></a>
                     <p><a class="summary">统计</a> · 1,960 × 1,960 采样格 · 点击地图查看局部原图</p>
                   </section>
                 </main>
@@ -1249,13 +1252,21 @@ public final class TectonicPrototype {
                     };
                     const x = coordinate(tileX, (event.clientX - bounds.left) / bounds.width);
                     const z = coordinate(tileZ, (event.clientY - bounds.top) / bounds.height);
-                    worldPosition.textContent = '/tp @s ' + x + ' 240 ' + z;
+                    worldPosition.textContent = 'X ' + x + ' · Z ' + z + ' ｜ /tp @s ' + x + ' 240 ' + z;
                   });
+                  function tileRange(tile) {
+                    const start = tile * tileSize * 32;
+                    const end = Math.min((tile + 1) * tileSize, fineSide) * 32 - 1;
+                    const seam = fineSide * 16;
+                    return start < seam && end >= seam
+                      ? centered(start) + '…' + (seam - 1) + ' / ' + (-seam) + '…' + centered(end)
+                      : centered(start) + '…' + centered(end);
+                  }
                   function showTile() {
                     worldPosition.textContent = '';
                     dialog.querySelector('img').src = tilePath + tileX + '-' + tileZ + '.png';
                     document.getElementById('tile-position').textContent =
-                      '地图瓦片 · 列 ' + (tileX + 1) + ' / ' + tileCount + ' · 行 ' + (tileZ + 1) + ' / ' + tileCount;
+                      '地图瓦片 · 列 ' + (tileX + 1) + ' / ' + tileCount + ' · 行 ' + (tileZ + 1) + ' / ' + tileCount + ' · X: ' + tileRange(tileX) + ' · Z: ' + tileRange(tileZ);
                   }
                   fineLink.addEventListener('click', event => {
                     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

@@ -15,7 +15,7 @@ public final class TerrainColumns {
     private static final WorldTopology TOPOLOGY = WorldTopology.standard();
 
     public record Column(int ground, int water, boolean river, TerrainModel.Biome biome,
-                         double groundTemperature, double waterTemperature) {
+                         double groundTemperature, double waterTemperature, boolean bank) {
     }
 
     private static final class Cache {
@@ -47,6 +47,7 @@ public final class TerrainColumns {
     }
 
     public boolean isCave(int x, int y, int z, Column column) {
+        if (column.bank()) return false;
         int cover = column.water() > column.ground() ? 14 : 6;
         return y >= MIN_Y + 7 && y <= column.ground() - cover && density.isCave(x, y, z);
     }
@@ -69,7 +70,7 @@ public final class TerrainColumns {
                     : ground >= SEA_LEVEL + 90 ? TerrainModel.Biome.MOUNTAINS
                     : model.humidity(x, z, ground) > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
             return new Column(ground, water, sample.river(), biome, temperature,
-                    water > ground ? model.temperature(x, z, water) : 0);
+                    water > ground ? model.temperature(x, z, water) : 0, sample.bank());
         }
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;
@@ -85,7 +86,7 @@ public final class TerrainColumns {
         }
         TerrainModel.Biome biome = resolver.biomeAt(x, z, ground);
         return new Column(ground, water, river, biome, model.temperature(x, z, ground),
-                water > ground ? model.temperature(x, z, water) : 0.0D);
+                water > ground ? model.temperature(x, z, water) : 0.0D, false);
     }
 
     private int surface(int x, int z, Cache local) {

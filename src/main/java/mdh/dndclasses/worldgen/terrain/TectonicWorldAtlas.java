@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v2-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v3-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -53,17 +53,18 @@ final class TectonicWorldAtlas {
         parameters.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
         parameters.setCompressionQuality(0.85f);
         try {
-        for (String name : new String[]{"step-15", "drainage"}) {
-            boolean drainage = name.equals("drainage");
-            Path tiles = Files.createDirectories(grid.resolve("tiles").resolve(name));
-            write(grid.resolve(name + ".png"), map, 0, 0, side, side, drainage ? 2 : 1, drainage, png, parameters);
-            for (int z = 0; z < side; z += TILE) {
-                for (int x = 0; x < side; x += TILE) {
-                    write(tiles.resolve(x / TILE + "-" + z / TILE + ".png"), map, x, z,
-                            Math.min(TILE, side - x), Math.min(TILE, side - z), drainage ? 8 : 4, drainage, png, parameters);
+            for (String name : new String[]{"step-15", "drainage"}) {
+                boolean drainage = name.equals("drainage");
+                Path tiles = Files.createDirectories(grid.resolve("tiles").resolve(name));
+                write(grid.resolve(name + ".png"), map, 0, 0, side, side, drainage ? 2 : 1, drainage, png, parameters);
+                for (int z = 0; z < side; z += TILE) {
+                    for (int x = 0; x < side; x += TILE) {
+                        write(tiles.resolve(x / TILE + "-" + z / TILE + ".png"), map, x, z,
+                                Math.min(TILE, side - x), Math.min(TILE, side - z),
+                                drainage ? 8 : 4, drainage, png, parameters);
+                    }
                 }
             }
-        }
         } finally {
             png.dispose();
         }
@@ -87,7 +88,14 @@ final class TectonicWorldAtlas {
             if (river < 0 && map.riverRadius(i) >= 7 && !map.oceanCell(i) && !map.lakeCell(i)) river = i;
             if (lake < 0 && map.lakeCell(i)) lake = i;
         }
-        if (river >= 0) blockSample(dir, html, columns, "river", "河道", river % side * 32 + 16, river / side * 32 + 16);
+        if (river >= 0) {
+            int d = map.riverDirection(river);
+            int dx = TectonicSnapshot.riverDx(d), dz = TectonicSnapshot.riverDz(d);
+            int x = river % side * 32 + 16 + dx * 12, z = river / side * 32 + 16 + dz * 12;
+            blockSample(dir, html, columns, "river", "河道", x, z);
+            double scale = 1 / Math.sqrt(dx * dx + dz * dz);
+            profile(html, columns, x, z, -dz * scale, dx * scale, 22, "河道横截面");
+        }
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
         TectonicDetails.Pond pond = null;
         TectonicDetails.Ridge ridge = null;
@@ -104,8 +112,45 @@ final class TectonicWorldAtlas {
         }
         if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
         if (rift != null) blockSample(dir, html, columns, "rift", "裂谷", rift.x(), rift.z());
-        if (ridge != null) blockSample(dir, html, columns, "ridge", "高山山脊", ridge.x(), ridge.z());
+        if (ridge != null) {
+            blockSample(dir, html, columns, "ridge", "高山山脊", ridge.x(), ridge.z());
+            profile(html, columns, ridge.x(), ridge.z(), ridge.dx(), ridge.dz(), 105, "山脊纵截面");
+            int x = (int) Math.round(ridge.x() - ridge.dz() * ridge.bend());
+            int z = (int) Math.round(ridge.z() + ridge.dx() * ridge.bend());
+            profile(html, columns, x, z, -ridge.dz(), ridge.dx(), 42, "山脊横截面");
+        }
         Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
+    }
+
+    private static void profile(StringBuilder html, TerrainColumns columns, int x, int z,
+                                double dx, double dz, int radius, String label) {
+        int n = 2 * radius + 1, min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+        var profile = new TerrainColumns.Column[n];
+        for (int i = 0; i < n; i++) {
+            var c = columns.sample(x + (int) Math.round(dx * (i - radius)), z + (int) Math.round(dz * (i - radius)));
+            profile[i] = c;
+            min = Math.min(min, c.ground());
+            max = Math.max(max, Math.max(c.ground(), c.water()));
+        }
+        int bottom = min - 3, height = Math.max(8, max - bottom + 3);
+        html.append("<h3>").append(label).append("</h3><p>距离：±").append(radius)
+                .append(" 格 · 高度：Y=").append(bottom).append("–").append(bottom + height - 1)
+                .append("</p><svg role=\"img\" aria-label=\"").append(label)
+                .append("\" style=\"width:min(512px,100%);height:180px;background:#192830\" viewBox=\"0 0 ")
+                .append(n).append(' ').append(height).append("\" preserveAspectRatio=\"none\">");
+        for (int i = 0; i < n; i++) {
+            var c = profile[i];
+            int ground = c.ground() - bottom + 1;
+            html.append("<rect width=\"1\" x=\"").append(i).append("\" y=\"").append(height - ground)
+                    .append("\" height=\"").append(ground).append("\" fill=\"")
+                    .append(c.bank() ? "#cbbc8e" : "#718b68").append("\"/>");
+            if (c.water() > c.ground()) {
+                int wet = c.water() - c.ground();
+                html.append("<rect width=\"1\" x=\"").append(i).append("\" y=\"").append(height - ground - wet)
+                        .append("\" height=\"").append(wet).append("\" fill=\"#39c7ee\"/>");
+            }
+        }
+        html.append("</svg>");
     }
 
     private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,

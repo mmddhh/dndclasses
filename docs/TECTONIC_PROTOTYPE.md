@@ -92,3 +92,10 @@ Only the largest connected below-sea component counts as open
 ocean. The water budget is a coarse classification; it does not establish
 Minecraft water levels. River profiles at block scale, caves, vegetation,
 natural wonders and miracles still need integration into the new preset.
+# Minecraft 方块级验收
+
+在创建世界时选择使用 Minecraft 世界种子的板块地形预设。推演完成后，开发版会自动写入该存档的 `tectonic-preview/index.html`。从总图进入「Minecraft 方块采样与验收坐标」，查看当前种子的局部图，以及河道和山脊的截面。验收请使用新存档；已有区块不会重新生成。要复用上一轮的地图位置，可以在新存档中手动填入上一轮种子。
+
+- 河道：检查水面、两岸的四格沉积带，以及中间深、两边浅的河床。在旱地一侧做方块更新，观察水是否越过河岸。
+- 湖岸和海岸：在区块交界处检查岸线，观察是否还有沿区块边缘的直角和裸石带。湿地水洼可通过局部图中的坐标单独验收。
+- 山脊：沿脊顶走到两端，观察相对山脚的高度与山体宽度是否一同收窄；横切山体检查两面的坡度。较高的山脊可同时用于检查雪线。

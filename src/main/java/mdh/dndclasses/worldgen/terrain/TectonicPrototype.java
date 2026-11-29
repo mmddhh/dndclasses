@@ -14,6 +14,9 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.PriorityQueue;
 import java.util.SplittableRandom;
+import java.util.concurrent.ForkJoinPool;
+import java.util.function.IntConsumer;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 
 /** Offline experiment. Heights are relative to sea level; distances are in coarse cells. */
@@ -30,6 +33,8 @@ public final class TectonicPrototype {
     private static final Color INLAND_CHANNEL = new Color(0xad79ed);
     private static final int[] DX = {1, -1, 0, 0};
     private static final int[] DZ = {0, 0, 1, -1};
+    private static final int WORKERS = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+    private static final ForkJoinPool TERRAIN_WORKERS = new ForkJoinPool(WORKERS);
 
     private record Plate(int origin, double vx, double vz) {}
     private record Front(int cell, int label, double cost) {}
@@ -81,14 +86,14 @@ public final class TectonicPrototype {
                 dense[cell * PLATES + plate] = value;
                 return;
             }
-            int index = (cell >> BLOCK_SHIFT) * PLATES + plate;
+            int bucket = cell >> BLOCK_SHIFT;
+            int index = bucket * PLATES + plate;
             double[] block = blocks[index];
-            if (block == null) {
-                if (value == 0) return;
-                blocks[index] = block = new double[BLOCK_SIZE];
-                occupied[cell >> BLOCK_SHIFT] |= 1 << plate;
+            if (value != 0 && (occupied[bucket] & (1 << plate)) == 0) {
+                if (block == null) blocks[index] = block = new double[BLOCK_SIZE];
+                occupied[bucket] |= 1 << plate;
             }
-            block[cell & (BLOCK_SIZE - 1)] = value;
+            if (block != null) block[cell & (BLOCK_SIZE - 1)] = value;
         }
 
         void add(int cell, int plate, double value) {
@@ -101,9 +106,23 @@ public final class TectonicPrototype {
             double[] block = blocks[index];
             if (block == null) {
                 blocks[index] = block = new double[BLOCK_SIZE];
-                occupied[bucket] |= 1 << plate;
             }
+            if ((occupied[bucket] & (1 << plate)) == 0) occupied[bucket] |= 1 << plate;
             block[cell & (BLOCK_SIZE - 1)] += value;
+        }
+
+        void clear() {
+            if (dense != null) {
+                Arrays.fill(dense, 0);
+                return;
+            }
+            for (int bucket = 0; bucket < occupied.length; bucket++) {
+                int offset = bucket * PLATES;
+                for (int mask = occupied[bucket]; mask != 0; mask &= mask - 1) {
+                    Arrays.fill(blocks[offset + Integer.numberOfTrailingZeros(mask)], 0);
+                }
+                occupied[bucket] = 0;
+            }
         }
     }
 
@@ -113,6 +132,7 @@ public final class TectonicPrototype {
     private final Crust initial;
     private double[] fineScratch;
     private double[] fineCover, fineUplift, fineTension;
+    private Crust advanceScratch;
 
     public TectonicPrototype(long seed) {
         this(seed, 0.40D);
@@ -303,8 +323,20 @@ public final class TectonicPrototype {
     }
 
     private Crust advance(Crust previous, double dt, double[] events) {
-        Crust next = new Crust(new int[cells], new double[cells], new double[cells], new double[cells],
-                new double[cells], new double[cells], new double[cells], new Shares(cells, resolution >= 8));
+        Crust next = advanceScratch;
+        if (next == null) {
+            next = new Crust(new int[cells], new double[cells], new double[cells], new double[cells],
+                    new double[cells], new double[cells], new double[cells], new Shares(cells, resolution >= 8));
+        } else {
+            // Plate and spreading are overwritten; only the scatter accumulators need clearing.
+            Arrays.fill(next.land, 0);
+            Arrays.fill(next.height, 0);
+            Arrays.fill(next.age, 0);
+            Arrays.fill(next.thickness, 0);
+            Arrays.fill(next.stretch, 0);
+            next.shares.clear();
+        }
+        advanceScratch = previous == initial ? null : previous;
         if (resolution >= 8) {
             if (fineCover == null) {
                 fineCover = new double[cells];
@@ -339,9 +371,9 @@ public final class TectonicPrototype {
                 }
             }
         }
+        int col = 0, cz = 0, row = 0;
         for (int i = 0; i < cells; i++) {
             int p = previous.plate[i];
-            int cz = i / side, col = i - cz * side, row = i - col;
             double relief = previous.height[i] - base(previous.land[i], previous.thickness[i], previous.age[i]);
             double stretchedLand = previous.stretch[i] * previous.land[i];
             for (int candidates = previous.shares.candidates(i); candidates != 0; candidates &= candidates - 1) {
@@ -375,9 +407,29 @@ public final class TectonicPrototype {
             extension += extensionByFace[2][plateOffset + previous.plate[wrapOnce(row + side, cells) + col]];
             extension += extensionByFace[3][plateOffset + previous.plate[wrapOnce(row - side, cells) + col]];
             tension[i] = extension;
+            if (++col == side) {
+                col = 0;
+                cz++;
+                row += side;
+            }
         }
-        tension = spread(tension, 3 * resolution * resolution);
-        for (int i = 0; i < cells; i++) {
+        double[] openingBelt = spread(tension, 3 * resolution * resolution);
+        if (events == null && resolution >= 8 && WORKERS > 1) {
+            // Each task owns complete share buckets, including writes to their occupancy masks.
+            final Crust output = next;
+            int blocks = (cells + Shares.BLOCK_SIZE - 1) >> Shares.BLOCK_SHIFT;
+            work(part -> resolveAdvance(previous, output, dt, null, cover, uplift, openingBelt,
+                    (part * blocks / WORKERS) << Shares.BLOCK_SHIFT,
+                    Math.min(cells, (((part + 1) * blocks / WORKERS) << Shares.BLOCK_SHIFT))));
+        } else resolveAdvance(previous, next, dt, events, cover, uplift, openingBelt, 0, cells);
+        double[] belt = spread(uplift, 5 * resolution * resolution);
+        for (int i = 0; i < cells; i++) next.height[i] += belt[i];
+        return next;
+    }
+
+    private void resolveAdvance(Crust previous, Crust next, double dt, double[] events, double[] cover,
+                                double[] uplift, double[] tension, int start, int end) {
+        for (int i = start; i < end; i++) {
             double incoming = cover[i];
             double excess = Math.max(0, incoming - 1), gap = Math.max(0, 1 - incoming);
             double landMass = next.land[i];
@@ -407,12 +459,12 @@ public final class TectonicPrototype {
 
             // Surface oceanic material can subduct in overlap; continental thickness survives it.
             if (excess > 0) {
-                events[0] += excess;
+                if (events != null) events[0] += excess;
                 uplift[i] += excess * (land > 0.18 ? 5 + 16 * land : 3.5);
             }
             if (floor > 0) {
                 age *= 1 - floor;
-                events[1] += floor;
+                if (events != null) events[1] += floor;
             }
             next.land[i] = land;
             next.thickness[i] = thickness;
@@ -443,9 +495,11 @@ public final class TectonicPrototype {
                 next.shares.set(i, p, next.shares.get(i, p) / retained);
             }
         }
-        double[] belt = spread(uplift, 5 * resolution * resolution);
-        for (int i = 0; i < cells; i++) next.height[i] += belt[i];
-        return next;
+    }
+
+    private static void work(IntConsumer task) {
+        if (WORKERS == 1) task.accept(0);
+        else TERRAIN_WORKERS.submit(() -> IntStream.range(0, WORKERS).parallel().forEach(task)).join();
     }
 
     private static double base(double land, double thickness, double age) {
@@ -492,15 +546,16 @@ public final class TectonicPrototype {
         double[] columnSums = new double[side];
         for (int pass = 0; pass < 3; pass++) {
             int radius = ((pass < useUpper ? upper : lower) - 1) / 2;
-            blurRows(field, tmp, radius);
-            blurColumns(tmp, field, radius, columnSums);
+            work(part -> blurRows(field, tmp, radius, part * side / WORKERS, (part + 1) * side / WORKERS));
+            work(part -> blurColumns(tmp, field, radius, columnSums,
+                    part * side / WORKERS, (part + 1) * side / WORKERS));
         }
         return field;
     }
 
-    private void blurRows(double[] source, double[] target, int radius) {
+    private void blurRows(double[] source, double[] target, int radius, int start, int end) {
         double weight = 1.0 / (2 * radius + 1);
-        for (int line = 0; line < side; line++) {
+        for (int line = start; line < end; line++) {
             int base = line * side;
             double sum = 0;
             for (int offset = -radius; offset <= radius; offset++) {
@@ -516,16 +571,16 @@ public final class TectonicPrototype {
         }
     }
 
-    private void blurColumns(double[] source, double[] target, int radius, double[] sums) {
+    private void blurColumns(double[] source, double[] target, int radius, double[] sums, int start, int end) {
         double weight = 1.0 / (2 * radius + 1);
-        Arrays.fill(sums, 0);
+        Arrays.fill(sums, start, end, 0);
         for (int offset = -radius; offset <= radius; offset++) {
             int row = Math.floorMod(offset, side) * side;
-            for (int x = 0; x < side; x++) sums[x] += source[row + x];
+            for (int x = start; x < end; x++) sums[x] += source[row + x];
         }
         int leaving = (side - radius) * side, entering = (radius + 1) * side;
         for (int row = 0; row < cells; row += side) {
-            for (int x = 0; x < side; x++) {
+            for (int x = start; x < end; x++) {
                 target[row + x] = Math.max(0, sums[x]) * weight;
                 sums[x] += source[entering + x] - source[leaving + x];
             }
@@ -721,7 +776,7 @@ public final class TectonicPrototype {
         if (dir != null) Files.createDirectories(dir);
         long phase = System.nanoTime();
         long tectonics = 0, erosion = 0, images = 0;
-        double[] events = new double[2];
+        double[] events = dir == null ? null : new double[2];
         Crust crust = initial;
         verifyPlates(initial.plate);
         if (dir != null) writeFrame(dir, new Frame(0, crust));
@@ -769,6 +824,7 @@ public final class TectonicPrototype {
         }
         int finalFragments = dir == null ? 0 : smallFragments(crust.plate);
         crust = null;
+        advanceScratch = null;
         fineScratch = fineCover = fineUplift = fineTension = null;
         phase = System.nanoTime();
         Drainage water = drain(height);

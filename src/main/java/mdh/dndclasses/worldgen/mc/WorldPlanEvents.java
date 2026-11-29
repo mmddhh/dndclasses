@@ -49,7 +49,7 @@ public final class WorldPlanEvents {
             return;
         }
         if (level.getChunkSource().getGenerator() instanceof TerrainChunkGenerator generator) {
-            generator.setWorldSeed(level.getSeed());
+            generator.bindWorld(level.getSeed(), level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT));
         }
         WorldBorder border = level.getWorldBorder();
         border.setCenter(0.0D, 0.0D);

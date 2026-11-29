@@ -686,13 +686,26 @@ public final class TectonicPrototype {
     }
 
     private void export(Path dir, long seed, int substeps, boolean traceRift, boolean timed, int steps) throws IOException {
-        Files.createDirectories(dir);
+        run(dir, seed, substeps, traceRift, timed, steps, null);
+    }
+
+    static TectonicSnapshot generateWorld(long seed, java.util.function.IntConsumer progress) {
+        try {
+            return new TectonicPrototype(seed, 0.60, 8).run(null, seed, 8, false, false, 15, progress);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private TectonicSnapshot run(Path dir, long seed, int substeps, boolean traceRift, boolean timed,
+                                int steps, java.util.function.IntConsumer progress) throws IOException {
+        if (dir != null) Files.createDirectories(dir);
         long phase = System.nanoTime();
         long tectonics = 0, erosion = 0, images = 0;
         double[] events = new double[2];
         Crust crust = initial;
         verifyPlates(initial.plate);
-        writeFrame(dir, new Frame(0, crust));
+        if (dir != null) writeFrame(dir, new Frame(0, crust));
         images += System.nanoTime() - phase;
         StringBuilder trace = new StringBuilder(
                 "step,baseline_land_connected_to_ocean,low_land_not_connected_to_ocean,small_plate_fragments\n");
@@ -704,7 +717,8 @@ public final class TectonicPrototype {
             phase = System.nanoTime();
             if (step % 2 == 0) erode(crust.height);
             erosion += System.nanoTime() - phase;
-            if (step % 18 == 0 || step == steps || (traceRift && step >= 18 && step <= 36)) {
+            if (progress != null) progress.accept(step);
+            if (dir != null && (step % 18 == 0 || step == steps || (traceRift && step >= 18 && step <= 36))) {
                 phase = System.nanoTime();
                 writeFrame(dir, new Frame(step, crust));
                 images += System.nanoTime() - phase;
@@ -734,7 +748,7 @@ public final class TectonicPrototype {
         if (!Double.isFinite(endingMass) || Math.abs(startingMass - endingMass) > startingMass * 1e-8) {
             throw new IllegalStateException("Continental mass drift: " + startingMass + " -> " + endingMass);
         }
-        int finalFragments = smallFragments(crust.plate);
+        int finalFragments = dir == null ? 0 : smallFragments(crust.plate);
         crust = null;
         fineScratch = fineCover = fineUplift = fineTension = null;
         phase = System.nanoTime();
@@ -746,6 +760,7 @@ public final class TectonicPrototype {
         }
         var rivers = PreviewHydrology.build(side, resolution, height, water.sea, water.spill,
                 water.order, water.receiver, water.rain, water.flow, evaporation);
+        if (dir == null) return TectonicSnapshot.from(height, water.sea, rivers.lakeLevel(), rivers);
         int seaRoutes = 0, basinRoutes = 0;
         int[] basinCells = new int[5];
         int[] previousChannels = new int[cells];
@@ -824,6 +839,7 @@ public final class TectonicPrototype {
                 + "\ndry / seasonal / overflowing / closed basin cells=" + basinCells[1]
                 + " / " + basinCells[2] + " / " + basinCells[3] + " / " + basinCells[4]
                 + "\nlongest visible channel reach (grid segments)=" + longest + "\n");
+        return null;
     }
 
     private static double seconds(long nanoseconds) {

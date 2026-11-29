@@ -1,5 +1,13 @@
 # Tectonic terrain prototype
 
+Choose **D&D Tectonic World (World Seed)** for a new map. Leave the Minecraft
+seed field blank for a random seed, or enter a seed to reproduce a map.
+The first load runs 15 rounds at 32 blocks per cell with 60% initial land.
+Progress is logged during world startup. The finished snapshot is saved in
+the world's `data/dndclasses` folder and loaded on subsequent starts.
+To export the matching offline atlas, run the benchmark below with the seed
+shown by Minecraft's `/seed` command.
+
 The offline prototype is also available as the opt-in **D&D Tectonic World
 (Seed 7)** world type. Choose it when creating a new world. The Overworld
 reads the bundled 32-block grid (seed 7, 60% initial land, 15 rounds);

@@ -3,6 +3,7 @@ package mdh.dndclasses.worldgen.terrain;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -10,6 +11,7 @@ import java.util.zip.GZIPOutputStream;
 /** Immutable world grid shared by the preview export and the block sampler. */
 public final class TectonicSnapshot {
     public static final String ID = "seed7_land60_step15";
+    public static final String GENERATED = "world_seed_v1";
     public static final int SEA = 63;
     private static final int MAGIC = 0x444E4401;
     private static final short DRY = -65;
@@ -36,6 +38,33 @@ public final class TectonicSnapshot {
     public static TectonicSnapshot load(String id) {
         if (!ID.equals(id)) throw new IllegalArgumentException("Unknown terrain snapshot: " + id);
         return Bundled.MAP;
+    }
+
+    public static TectonicSnapshot loadOrGenerate(Path saveRoot, long seed) {
+        Path dir = saveRoot.resolve("data").resolve("dndclasses");
+        Path file = dir.resolve(GENERATED + "-" + seed + ".bin.gz");
+        var logger = System.getLogger(TectonicSnapshot.class.getName());
+        try {
+            if (Files.exists(file)) {
+                try (InputStream in = Files.newInputStream(file)) {
+                    return read(in);
+                }
+            }
+            logger.log(System.Logger.Level.INFO, "Generating tectonic world for seed " + seed);
+            TectonicSnapshot map = TectonicPrototype.generateWorld(seed, step ->
+                    logger.log(System.Logger.Level.INFO, "Tectonic world " + seed + " round " + step + "/15"));
+            Files.createDirectories(dir);
+            Path pending = Files.createTempFile(dir, GENERATED, ".tmp");
+            try {
+                write(pending, map);
+                Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(pending);
+            }
+            return map;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not load or save tectonic world " + file, e);
+        }
     }
 
     private static final class Bundled {

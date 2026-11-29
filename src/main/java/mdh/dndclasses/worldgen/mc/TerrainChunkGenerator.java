@@ -71,6 +71,14 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         return biomeSource instanceof TerrainBiomeSource terrainBiomes && terrainBiomes.usesSnapshot();
     }
 
+    public void bindWorld(long seed, java.nio.file.Path saveRoot) {
+        if (biomeSource instanceof TerrainBiomeSource terrainBiomes) {
+            columns = terrainBiomes.bindWorld(seed, saveRoot);
+        } else {
+            setWorldSeed(seed);
+        }
+    }
+
     @Override
     protected Codec<? extends ChunkGenerator> codec() {
         return CODEC;

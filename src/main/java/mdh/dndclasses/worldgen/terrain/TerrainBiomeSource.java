@@ -39,10 +39,20 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     private TerrainBiomeSource(long seed, Optional<String> snapshot) {
         this.snapshot = snapshot;
-        columns = snapshot.isPresent() ? new TerrainColumns(7, TectonicSnapshot.load(snapshot.get())) : new TerrainColumns(seed);
+        columns = snapshot.isPresent() && !usesWorldSeed()
+                ? new TerrainColumns(7, TectonicSnapshot.load(snapshot.get())) : new TerrainColumns(seed);
     }
 
     public boolean usesSnapshot() { return snapshot.isPresent(); }
+
+    public boolean usesWorldSeed() { return snapshot.filter(TectonicSnapshot.GENERATED::equals).isPresent(); }
+
+    public TerrainColumns bindWorld(long seed, java.nio.file.Path saveRoot) {
+        if (usesWorldSeed()) {
+            columns = new TerrainColumns(seed, TectonicSnapshot.loadOrGenerate(saveRoot, seed));
+        }
+        return columnsForSeed(seed);
+    }
 
     public TerrainColumns columnsForSeed(long seed) {
         if (snapshot.isEmpty() && seed != columns.seed()) {

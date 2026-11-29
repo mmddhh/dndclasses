@@ -6,23 +6,33 @@ import mdh.dndclasses.worldgen.terrain.TerrainColumns;
 import mdh.dndclasses.worldgen.terrain.TerrainBiomeSource;
 import mdh.dndclasses.worldgen.terrain.WorldTopology;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * First in-game terrain adapter. It deliberately uses a finite vanilla world (no SpatialLoop yet)
@@ -55,8 +65,32 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     private volatile TerrainColumns columns;
 
     public TerrainChunkGenerator(BiomeSource biomeSource, long seed) {
-        super(biomeSource);
+        super(biomeSource, decoration(biomeSource));
         setWorldSeed(seed);
+    }
+
+    private static Function<Holder<Biome>, BiomeGenerationSettings> decoration(BiomeSource source) {
+        if (!(source instanceof TerrainBiomeSource terrain) || !terrain.usesSnapshot()) {
+            return biome -> biome.value().getGenerationSettings();
+        }
+        var cache = new ConcurrentHashMap<Holder<Biome>, BiomeGenerationSettings>();
+        return biome -> cache.computeIfAbsent(biome, key -> {
+            var original = key.value().getGenerationSettings();
+            var builder = new BiomeGenerationSettings.PlainBuilder();
+            for (var carving : GenerationStep.Carving.values()) {
+                for (var carver : original.getCarvers(carving)) builder.addCarver(carving, carver);
+            }
+            var stages = original.features();
+            for (int step = 0; step < stages.size(); step++) {
+                for (var placed : stages.get(step)) {
+                    // The block sampler already applies regional and alpine snow and ice.
+                    if (placed.value().feature().value().feature() != Feature.FREEZE_TOP_LAYER) {
+                        builder.addFeature(step, placed);
+                    }
+                }
+            }
+            return builder.build();
+        });
     }
 
     public void setWorldSeed(long worldSeed) {
@@ -132,18 +166,46 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private void fill(ChunkAccess chunk) {
+        if (chunk instanceof ProtoChunk proto && !proto.getStatus().isOrAfter(ChunkStatus.NOISE)) {
+            LevelChunkSection[] sections = chunk.getSections();
+            for (var section : sections) section.acquire();
+            try {
+                fill(chunk, sections);
+            } finally {
+                for (var section : sections) section.release();
+            }
+        } else fill(chunk, null);
+    }
+
+    private void fill(ChunkAccess chunk, LevelChunkSection[] sections) {
         TerrainColumns sampler = columns;
         int minX = chunk.getPos().getMinBlockX();
         int minZ = chunk.getPos().getMinBlockZ();
         int bottom = Math.max(MIN_Y, chunk.getMinBuildHeight());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        Heightmap floor = sections == null ? null : chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR_WG);
+        Heightmap surfaceMap = sections == null ? null : chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG);
         for (int z = minZ; z < minZ + 16; z++) {
             for (int x = minX; x < minX + 16; x++) {
                 TerrainColumns.Column column = sampler.sample(x, z);
                 BlockState surface = groundState(column, x, z);
+                int sediment = sedimentFloor(sampler, column, x, z);
                 int top = Math.min(top(column), chunk.getMaxBuildHeight() - 1);
+                int floorY = bottom - 1;
+                BlockState floorState = BEDROCK, topState = AIR;
                 for (int y = bottom; y <= top; y++) {
-                    chunk.setBlockState(pos.set(x, y, z), blockAt(sampler, column, surface, x, y, z), false);
+                    BlockState state = blockAt(sampler, column, surface, sediment, x, y, z);
+                    if (sections == null) {
+                        chunk.setBlockState(pos.set(x, y, z), state, false);
+                    } else {
+                        sections[chunk.getSectionIndex(y)].setBlockState(x & 15, y & 15, z & 15, state, false);
+                        if (state.blocksMotion()) { floorY = y; floorState = state; }
+                        if (y == top) topState = state;
+                    }
+                }
+                if (sections != null && top >= bottom) {
+                    if (floorY >= bottom) floor.update(x & 15, floorY, z & 15, floorState);
+                    surfaceMap.update(x & 15, top, z & 15, topState);
                 }
             }
         }
@@ -154,11 +216,12 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private static BlockState blockAt(TerrainColumns sampler, TerrainColumns.Column column,
-                                      BlockState surface, int x, int y, int z) {
+                                      BlockState surface, int sediment, int x, int y, int z) {
         if (y == MIN_Y) {
             return BEDROCK;
         }
         if (y < column.ground()) {
+            if (y >= sediment && (surface == SAND || surface == GRAVEL)) return surface;
             if (sampler.isCave(x, y, z, column)) return CAVE_AIR;
             if (surface == GRASS && y >= column.ground() - 3) return DIRT;
             return y < 0 ? DEEPSLATE : STONE;
@@ -170,6 +233,14 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
             return y == column.water() && column.waterTemperature() <= 0.0D ? ICE : WATER;
         }
         return AIR;
+    }
+
+    private static int sedimentFloor(TerrainColumns sampler, TerrainColumns.Column c, int x, int z) {
+        if (!c.bank()) return c.biome() == mdh.dndclasses.worldgen.terrain.TerrainModel.Biome.DESERT
+                ? c.ground() - 3 : c.ground();
+        int g = Math.min(sampler.sample(x - 1, z).ground(), sampler.sample(x + 1, z).ground());
+        g = Math.min(g, Math.min(sampler.sample(x, z - 1).ground(), sampler.sample(x, z + 1).ground()));
+        return Math.min(g - 1, c.ground() - 3);
     }
 
     private static final int SNOW_NOISE_PERIOD = 653;
@@ -201,24 +272,25 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private static BlockState groundState(TerrainColumns.Column column, int x, int z) {
-        if (column.bank()) return STONE;
+        if (column.bank()) {
+            // Broad patches of each material, with gravel favored in cold water and uplands.
+            return column.groundTemperature() + snowJitter(x * 3, z * 3) * 12 > 12 ? SAND : GRAVEL;
+        }
         if (column.river() || column.ground() < SEA_LEVEL - 2) {
             return GRAVEL;
         }
         if (column.ground() < SEA_LEVEL) {
             return SAND;
         }
-        double temperature = column.groundTemperature() + snowJitter(x, z) * 3.5D;
-        if (temperature <= 0.0D) {
+        double temperature = column.groundTemperature();
+        if (temperature <= -0.8D) {
             return SNOW;
         }
-        if (temperature <= 3.0D) {
-            int layers = Math.max(1, Math.min(3, (int) Math.ceil(3.0D - temperature)));
-            return Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, layers);
+        if (temperature < 0.3D && snowJitter(x, z) > temperature) {
+            return Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, temperature < -0.4 ? 3 : 1);
         }
         return switch (column.biome()) {
             case DESERT, BEACH -> SAND;
-            case TUNDRA -> SNOW;
             case MOUNTAINS -> STONE;
             default -> GRASS;
         };
@@ -232,12 +304,14 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type,
                              LevelHeightAccessor level, RandomState randomState) {
-        TerrainColumns.Column column = columns.sample(x, z);
+        TerrainColumns sampler = columns;
+        TerrainColumns.Column column = sampler.sample(x, z);
         BlockState surface = groundState(column, x, z);
+        int sediment = sedimentFloor(sampler, column, x, z);
         int bottom = Math.max(MIN_Y, level.getMinBuildHeight());
         int top = Math.min(top(column), level.getMaxBuildHeight() - 1);
         for (int y = top; y >= bottom; y--) {
-            if (type.isOpaque().test(blockAt(columns, column, surface, x, y, z))) {
+            if (type.isOpaque().test(blockAt(sampler, column, surface, sediment, x, y, z))) {
                 return y + 1;
             }
         }
@@ -247,13 +321,15 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor level,
                                      RandomState randomState) {
-        TerrainColumns.Column column = columns.sample(x, z);
+        TerrainColumns sampler = columns;
+        TerrainColumns.Column column = sampler.sample(x, z);
         BlockState surface = groundState(column, x, z);
+        int sediment = sedimentFloor(sampler, column, x, z);
         int bottom = Math.max(MIN_Y, level.getMinBuildHeight());
         int limit = Math.min(MIN_Y + HEIGHT, level.getMaxBuildHeight());
         BlockState[] states = new BlockState[Math.max(0, limit - bottom)];
         for (int index = 0; index < states.length; index++) {
-            states[index] = blockAt(columns, column, surface, x, bottom + index, z);
+            states[index] = blockAt(sampler, column, surface, sediment, x, bottom + index, z);
         }
         return new NoiseColumn(bottom, states);
     }

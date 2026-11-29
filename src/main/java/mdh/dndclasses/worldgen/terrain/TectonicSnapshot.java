@@ -22,8 +22,14 @@ public final class TectonicSnapshot {
     private final float[] height;
     private final short[] water;
     private final byte[] direction, width, surface;
+    private final short[] riverIndex;
+    private final boolean[] shoreIndex;
+    private static final int BANK_WIDTH = 4;
+    private static final double INV_CELL = 1.0 / 32;
+    private static final int[] SIDE_X = {-1, 1, 0, 0};
+    private static final int[] SIDE_Z = {0, 0, -1, 1};
 
-    public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank) {}
+    public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank, double buffer) {}
 
     int gridSide() { return topology.gridSize(); }
     float elevation(int cell) { return height[cell]; }
@@ -42,6 +48,25 @@ public final class TectonicSnapshot {
         this.direction = direction;
         this.width = width;
         this.surface = surface;
+        int side = topology.gridSize();
+        riverIndex = new short[height.length];
+        shoreIndex = new boolean[height.length];
+        for (int i = 0; i < direction.length; i++) {
+            int east = neighbor(side, i, 1, 0), south = neighbor(side, i, 0, 1);
+            if (surface[i] != surface[east] || surface[i] != surface[south]) {
+                for (int z = -1; z <= 1; z++) {
+                    for (int x = -1; x <= 1; x++) shoreIndex[neighbor(side, i, x, z)] = true;
+                }
+            }
+            int d = direction[i];
+            if (d < 0) continue;
+            for (int z = Math.min(0, DZ[d]); z <= Math.max(0, DZ[d]); z++) {
+                for (int x = Math.min(0, DX[d]); x <= Math.max(0, DX[d]); x++) {
+                    int j = neighbor(side, i, x, z);
+                    riverIndex[j] |= (short) (1 << ((1 - z) * 3 + 1 - x));
+                }
+            }
+        }
     }
 
     public static TectonicSnapshot load(String id) {
@@ -182,59 +207,116 @@ public final class TectonicSnapshot {
     }
 
     public Sample sample(int x, int z) {
-        Sample column = sampleWater(x, z);
-        if (column.water != DRY) return column;
-        // Contain source blocks with a solid, one-block rim only where the natural bank is too low.
-        int rim = DRY;
-        rim = bankHeight(rim, sampleWater(x - 1, z));
-        rim = bankHeight(rim, sampleWater(x + 1, z));
-        rim = bankHeight(rim, sampleWater(x, z - 1));
-        rim = bankHeight(rim, sampleWater(x, z + 1));
-        return rim < column.ground ? column : new Sample(rim, DRY, false, false, true);
-    }
-
-    private static int bankHeight(int ground, Sample adjacent) {
-        return adjacent.water != DRY
-                ? Math.max(ground, adjacent.water) : ground;
-    }
-
-    private Sample sampleWater(int x, int z) {
-        int cell = topology.cellSize(), side = topology.gridSize();
         int wx = topology.wrap(x), wz = topology.wrap(z);
-        int nearest = wz / cell * side + wx / cell;
-        int ax = topology.wrap(wx - cell / 2), az = topology.wrap(wz - cell / 2);
-        int a = az / cell * side + ax / cell;
-        double tx = (ax % cell) / (double) cell, tz = (az % cell) / (double) cell;
-        int b = neighbor(side, a, 1, 0), c = neighbor(side, a, 0, 1), d0 = neighbor(side, a, 1, 1);
-        double elevation = interpolate(height[a], height[b], height[c], height[d0], tx, tz);
-        boolean touchesOcean = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d0] == 1;
-        boolean ocean = touchesOcean && interpolate(coast(a), coast(b), coast(c), coast(d0), tx, tz) < 0;
-        int ground = level(elevation);
-        int wet = ocean ? SEA : surface[nearest] == 2 ? water[nearest] : DRY;
-        if (wet != DRY) ground = Math.min(ground, wet - 1);
-        else if (touchesOcean) ground = Math.max(ground, SEA);
-        boolean river = false;
-        int riverWater = DRY;
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                int i = neighbor(side, nearest, dx, dz), d = direction[i];
-                if (d < 0) continue;
-                int rx = wx % cell - cell / 2 - dx * cell, rz = wz % cell - cell / 2 - dz * cell;
-                int sx = DX[d] * cell, sz = DZ[d] * cell;
-                double t = Math.max(0, Math.min(1, (rx * sx + rz * sz) / (double) (sx * sx + sz * sz)));
-                double ex = rx - t * sx, ez = rz - t * sz;
-                if (ex * ex + ez * ez > width[i] * width[i]) continue;
-                int j = neighbor(side, i, DX[d], DZ[d]);
-                int end = water[j] == DRY ? level(height[j]) : water[j];
-                riverWater = Math.max(riverWater, (int) Math.round(lerp(water[i], end, t)));
-                river = true;
+        long baseline = baseline(wx, wz);
+        int ground = (int) baseline;
+        int basin = (int) (baseline >> 32);
+        if (basin == 1) return new Sample(ground, SEA, false, true, ground >= SEA - 5, 0);
+        int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
+        int riverWater = Integer.MAX_VALUE, depth = 1;
+        double edge = 32;
+        for (int candidates = riverIndex[nearest]; candidates != 0; candidates &= candidates - 1) {
+            int bit = Integer.numberOfTrailingZeros(candidates);
+            int dx = bit % 3 - 1, dz = bit / 3 - 1;
+            int i = neighbor(side, nearest, dx, dz), d = direction[i];
+            int rx = (wx & 31) - 16 - dx * 32, rz = (wz & 31) - 16 - dz * 32;
+            int sx = DX[d], sz = DZ[d];
+            double t = Math.max(0, Math.min(1, (rx * sx + rz * sz) * INV_CELL / (sx * sx + sz * sz)));
+            double ex = rx - t * sx * 32, ez = rz - t * sz * 32;
+            // Some reaches widen on only one side into a shallow backwater.
+            int form = (i * 0x9e3779b9) >>> 27;
+            double bay = form < 5 && (ex * sz - ez * sx >= 0) == ((form & 1) == 0)
+                    ? Math.max(0, 1 - 9 * (t - 0.54) * (t - 0.54)) * 4 : 0;
+            double radius = Math.min(11, width[i] + bay);
+            double squared = ex * ex + ez * ez;
+            if (squared >= 16 * 16) continue;
+            edge = Math.min(edge, Math.sqrt(squared) - radius);
+            if (squared > radius * radius) continue;
+            int j = neighbor(side, i, sx, sz);
+            int end = water[j] == DRY ? level(height[j] - 2) : water[j] - (surface[j] == 0 ? 2 : 0);
+            riverWater = Math.min(riverWater, (int) Math.round(lerp(water[i] - (surface[i] == 0 ? 2 : 0), end, t)));
+            depth = Math.max(depth, 1 + (int) Math.round((1 - squared / (radius * radius)) * (2 + width[i] * 0.45)));
+        }
+        boolean river = riverWater != Integer.MAX_VALUE;
+        if (basin != 0 || river) {
+            int wet = basin != 0 ? basin - 70 : riverWater;
+            // Cap the water itself at the uncarved four-neighbor terrain. Keep connected lake
+            // interiors level; only their outlet and shore columns need the dry-ground cap.
+            for (int d = 0; d < SIDE_X.length; d++) {
+                long adjacent = baseline(topology.wrap(wx + SIDE_X[d]), topology.wrap(wz + SIDE_Z[d]));
+                int cover = (int) (adjacent >> 32);
+                if (cover == 0 || basin == 0 && cover != 1) wet = Math.min(wet, (int) adjacent - 1);
+            }
+            if (river && basin == 0) {
+                wet = Math.min(wet, ground - 1);
+                return new Sample(Math.max(-63, wet - depth), wet, true, false, true, 0);
+            }
+            return new Sample(Math.min(ground, wet - 1), wet, false, false, true, 0);
+        }
+        boolean shore = shoreIndex[nearest] && lakeMargin(wx, wz);
+        return new Sample(ground, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
+                : Math.min(1, Math.max(0, (edge - BANK_WIDTH) / Math.max(1, 12 - edge + 1))));
+    }
+
+    int naturalGround(int x, int z) {
+        return (int) baseline(topology.wrap(x), topology.wrap(z));
+    }
+
+    boolean nearSurfaceWater(int x, int z) {
+        int i = (topology.wrap(z) >> 5) * topology.gridSize() + (topology.wrap(x) >> 5);
+        return surface[i] != 0 || shoreIndex[i] || riverIndex[i] != 0;
+    }
+
+    private long baseline(int x, int z) {
+        int side = topology.gridSize();
+        int ax = x >= 16 ? x - 16 : x + topology.sideBlocks() - 16;
+        int az = z >= 16 ? z - 16 : z + topology.sideBlocks() - 16;
+        int row = (az >> 5) * side, col = ax >> 5;
+        int east = col + 1 == side ? 0 : col + 1, south = row + side == height.length ? 0 : row + side;
+        int a = row + col, b = row + east, c = south + col, d = south + east;
+        double tx = (ax & 31) * INV_CELL, tz = (az & 31) * INV_CELL;
+        int ground = level(interpolate(height[a], height[b], height[c], height[d], tx, tz));
+        int kind = 0;
+        boolean coast = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d] == 1;
+        if (coast) {
+            double roughness = shoreNoise(x, z) * 0.40;
+            if (interpolate(coast(a), coast(b), coast(c), coast(d), tx, tz) + roughness < 0) {
+                return (1L << 32) | (Math.min(ground, SEA - 1) & 0xffffffffL);
+            }
+            ground = Math.max(ground, SEA);
+        }
+        if (surface[a] == 2 || surface[b] == 2 || surface[c] == 2 || surface[d] == 2) {
+            double w0 = (1 - tx) * (1 - tz), w1 = tx * (1 - tz), w2 = (1 - tx) * tz, w3 = tx * tz;
+            double wa = surface[a] == 2 ? w0 : 0, wb = surface[b] == 2 ? w1 : 0;
+            double wc = surface[c] == 2 ? w2 : 0, wd = surface[d] == 2 ? w3 : 0;
+            double total = wa + wb + wc + wd;
+            if (total + shoreNoise(x, z) * 0.16 > 0.52) {
+                kind = 70 + (int) Math.round((water[a] * wa + water[b] * wb + water[c] * wc + water[d] * wd) / total);
             }
         }
-        if (river && wet == DRY) {
-            wet = riverWater;
-            ground = Math.min(ground, wet - 2);
+        return ((long) kind << 32) | (ground & 0xffffffffL);
+    }
+
+    private boolean lakeMargin(int x, int z) {
+        for (int d = 0; d < SIDE_X.length; d++) {
+            if (baseline(topology.wrap(x + SIDE_X[d] * BANK_WIDTH),
+                    topology.wrap(z + SIDE_Z[d] * BANK_WIDTH)) >> 32 != 0) return true;
         }
-        return new Sample(ground, wet, river && !ocean && surface[nearest] != 2, ocean, false);
+        return false;
+    }
+
+    private static double shoreNoise(int x, int z) {
+        int a = x >> 3, b = z >> 3, period = WorldTopology.DEFAULT_SIDE >> 3;
+        int east = (a + 1) % period, south = (b + 1) % period;
+        double u = (x & 7) / 8.0, v = (z & 7) / 8.0;
+        return interpolate(shoreHash(a, b), shoreHash(east, b), shoreHash(a, south), shoreHash(east, south),
+                u * u * (3 - 2 * u), v * v * (3 - 2 * v));
+    }
+
+    private static double shoreHash(int x, int z) {
+        int n = (x * 0x9e3779b9 ^ z * 0x85ebca6b);
+        n = (n ^ (n >>> 16)) * 0x7feb352d;
+        return ((n ^ (n >>> 15)) >>> 22) / 512.0 - 1;
     }
 
     // Non-ocean lowlands remain dry across the continuous shoreline contour.

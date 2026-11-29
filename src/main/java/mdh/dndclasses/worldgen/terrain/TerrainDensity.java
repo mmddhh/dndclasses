@@ -127,9 +127,15 @@ public final class TerrainDensity {
     public boolean isCave(int x, int y, int z) {
         // Intersections of two independent 3D fields make passages, rather than stacked voids.
         double a = gradient3(x, y * 1.6D, z, 1050, 0x3665B91FL);
-        double b = gradient3(x + 127, y * 1.6D - 51, z - 93, 1170, 0x43DD7831L);
-        if (a * a + b * b < 0.014D) return true;
+        if (a * a < 0.014D) {
+            double b = gradient3(x + 127, y * 1.6D - 51, z - 93, 1170, 0x43DD7831L);
+            if (a * a + b * b < 0.014D) return true;
+        }
         return y < 48 && gradient3(x, y * 1.4D, z, 720, 0x6C2FA747L) > 0.62D;
+    }
+
+    boolean caveMouth(int x, int z) {
+        return gradient2(x, z, 673, 0x24E775BDL) > 0.60D;
     }
 
     public TerrainLandform landform() {

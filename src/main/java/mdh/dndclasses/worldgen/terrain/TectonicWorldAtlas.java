@@ -6,12 +6,18 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.imageio.ImageIO;
+import javax.imageio.IIOImage;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 /** Development atlas. Reads the immutable snapshot without running world generation. */
 final class TectonicWorldAtlas {
@@ -21,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v2-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -42,64 +48,145 @@ final class TectonicWorldAtlas {
     private static void export(Path dir, long seed, TectonicSnapshot map) throws IOException {
         Path grid = Files.createDirectories(dir.resolve("32"));
         int side = map.gridSide();
+        ImageWriter png = ImageIO.getImageWritersByFormatName("png").next();
+        var parameters = png.getDefaultWriteParam();
+        parameters.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+        parameters.setCompressionQuality(0.85f);
+        try {
         for (String name : new String[]{"step-15", "drainage"}) {
             boolean drainage = name.equals("drainage");
             Path tiles = Files.createDirectories(grid.resolve("tiles").resolve(name));
-            write(grid.resolve(name + ".png"), map, 0, 0, side, side, drainage ? 2 : 1, drainage);
+            write(grid.resolve(name + ".png"), map, 0, 0, side, side, drainage ? 2 : 1, drainage, png, parameters);
             for (int z = 0; z < side; z += TILE) {
                 for (int x = 0; x < side; x += TILE) {
                     write(tiles.resolve(x / TILE + "-" + z / TILE + ".png"), map, x, z,
-                            Math.min(TILE, side - x), Math.min(TILE, side - z), drainage ? 8 : 4, drainage);
+                            Math.min(TILE, side - x), Math.min(TILE, side - z), drainage ? 8 : 4, drainage, png, parameters);
                 }
             }
         }
+        } finally {
+            png.dispose();
+        }
         Files.writeString(grid.resolve("summary.txt"), "seed=" + seed
                 + "\ngrid cell size (blocks)=32\niterations=15\nrequested land fraction=0.6\n");
+        writeBlockSamples(dir, seed, map);
         TectonicPrototype.writeSnapshotPage(dir, seed);
     }
 
-    private static void write(Path path, TectonicSnapshot map, int x0, int z0, int width, int height,
-                              int pixels, boolean drainage) throws IOException {
-        var image = new BufferedImage(width * pixels, height * pixels, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = image.createGraphics();
-        int side = map.gridSide();
-        try {
-            for (int z = 0; z < height; z++) {
-                for (int x = 0; x < width; x++) {
-                    int i = (z0 + z) * side + x0 + x;
-                    g.setColor(color(map, i, drainage));
-                    g.fillRect(x * pixels, z * pixels, pixels, pixels);
+    private static void writeBlockSamples(Path dir, long seed, TectonicSnapshot map) throws IOException {
+        var columns = new TerrainColumns(seed, map);
+        StringBuilder html = new StringBuilder("""
+                <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Minecraft 方块采样</title>
+                <style>body{background:#17232a;color:#edf3f5;font:1rem system-ui;margin:2rem}
+                a{color:#a4daf3}img{display:block;width:min(512px,100%);image-rendering:pixelated}</style>
+                <a href="index.html">返回世界总图</a><h1>Minecraft 方块采样</h1>
+                <p>每像素一格，上方为北。蓝色是水体，米色是沉积带，亮色代表更高。图中不包含装饰阶段的植被或结构。</p>
+                """);
+        int side = map.gridSide(), river = -1, lake = -1;
+        for (int i = 0; i < side * side && (river < 0 || lake < 0); i++) {
+            if (river < 0 && map.riverRadius(i) >= 7 && !map.oceanCell(i) && !map.lakeCell(i)) river = i;
+            if (lake < 0 && map.lakeCell(i)) lake = i;
+        }
+        if (river >= 0) blockSample(dir, html, columns, "river", "河道", river % side * 32 + 16, river / side * 32 + 16);
+        if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
+        TectonicDetails.Pond pond = null;
+        TectonicDetails.Ridge ridge = null;
+        TectonicDetails.Rift rift = null;
+        for (int z = 128; z < WorldTopology.DEFAULT_SIDE && (pond == null || ridge == null || rift == null); z += 256) {
+            for (int x = 128; x < WorldTopology.DEFAULT_SIDE && (pond == null || ridge == null || rift == null); x += 256) {
+                var features = columns.tectonicDetails(x, z);
+                if (pond == null) pond = features.pond();
+                if (rift == null && features.rift() != null && !map.nearSurfaceWater(features.rift().x(), features.rift().z())) {
+                    rift = features.rift();
                 }
+                if (ridge == null && features.ridge() != null && features.ridge().height() > 90) ridge = features.ridge();
             }
-            if (drainage) {
+        }
+        if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
+        if (rift != null) blockSample(dir, html, columns, "rift", "裂谷", rift.x(), rift.z());
+        if (ridge != null) blockSample(dir, html, columns, "ridge", "高山山脊", ridge.x(), ridge.z());
+        Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
+    }
+
+    private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,
+                                    String id, String label, int x, int z) throws IOException {
+        int size = 224;
+        var image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
+        var topology = WorldTopology.standard();
+        for (int dz = 0; dz < size; dz++) {
+            for (int dx = 0; dx < size; dx++) {
+                var c = columns.sample(x + dx - size / 2, z + dz - size / 2);
+                int tone = Math.max(0, Math.min(155, 25 + (c.ground() - 63) / 2));
+                int rgb = c.water() > c.ground() ? c.river() ? 0x39c7ee : 0x3e82c9
+                        : c.bank() ? 0xcbbc8e : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
+                image.setRGB(dx, dz, rgb);
+            }
+        }
+        String name = "blocks-" + id + ".png";
+        if (!ImageIO.write(image, "png", dir.resolve(name).toFile())) throw new IOException("No PNG writer");
+        html.append("<h2>").append(label).append("</h2><p>图心 X=").append(topology.center(x))
+                .append(", Z=").append(topology.center(z)).append("</p><img src=\"").append(name)
+                .append("\" alt=\"").append(label).append("\">");
+    }
+
+    private static void write(Path path, TectonicSnapshot map, int x0, int z0, int width, int height,
+                              int pixels, boolean drainage, ImageWriter png, ImageWriteParam parameters) throws IOException {
+        var image = new BufferedImage(width * pixels, height * pixels, BufferedImage.TYPE_INT_RGB);
+        int[] rgb = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int stride = width * pixels;
+        int side = map.gridSide();
+        for (int z = 0; z < height; z++) {
+            int row = z * pixels * stride;
+            for (int x = 0; x < width; x++) {
+                int i = (z0 + z) * side + x0 + x;
+                int offset = row + x * pixels;
+                Arrays.fill(rgb, offset, offset + pixels, color(map, i, drainage));
+            }
+            for (int y = 1; y < pixels; y++) {
+                System.arraycopy(rgb, row, rgb, row + y * stride, stride);
+            }
+        }
+        if (drainage) {
+            Graphics2D g = image.createGraphics();
+            try {
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setColor(new Color(0x35c7ee));
                 var line = new Line2D.Double();
+                var strokes = new BasicStroke[11];
+                for (int r = 1; r < strokes.length; r++) {
+                    strokes[r] = new BasicStroke(Math.max(1, r * pixels / 16f),
+                            BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+                }
                 for (int z = -1; z <= height; z++) {
                     for (int x = -1; x <= width; x++) {
                         int i = Math.floorMod(z0 + z, side) * side + Math.floorMod(x0 + x, side);
                         int d = map.riverDirection(i);
                         if (d < 0) continue;
                         double a = (x + 0.5) * pixels, b = (z + 0.5) * pixels;
-                        g.setStroke(new BasicStroke(Math.max(1, map.riverRadius(i) * pixels / 16f),
-                                BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        g.setStroke(strokes[Math.max(1, map.riverRadius(i))]);
                         line.setLine(a, b, a + TectonicSnapshot.riverDx(d) * pixels,
                                 b + TectonicSnapshot.riverDz(d) * pixels);
                         g.draw(line);
                     }
                 }
+            } finally {
+                g.dispose();
             }
-        } finally {
-            g.dispose();
         }
-        if (!ImageIO.write(image, "png", path.toFile())) throw new IOException("No PNG writer for " + path);
+        // Open a fresh file so a faster re-export cannot leave trailing bytes from an older PNG.
+        try (var file = Files.newOutputStream(path); var output = new MemoryCacheImageOutputStream(file)) {
+            png.setOutput(output);
+            png.write(null, new IIOImage(image, null, null), parameters);
+        } finally {
+            png.setOutput(null);
+        }
     }
 
-    private static Color color(TectonicSnapshot map, int i, boolean drainage) {
+    private static int color(TectonicSnapshot map, int i, boolean drainage) {
         float elevation = map.elevation(i);
-        if (map.oceanCell(i)) return new Color(28, (int) (104 + Math.max(-65, Math.min(0, elevation))), 152);
-        if (drainage && map.lakeCell(i)) return new Color(0x458be9);
+        if (map.oceanCell(i)) return (28 << 16) | ((int) (104 + Math.max(-65, Math.min(0, elevation))) << 8) | 152;
+        if (drainage && map.lakeCell(i)) return 0x458be9;
         float rock = Math.max(0, Math.min(1, elevation / 110));
-        return new Color((int) (72 + 155 * rock), (int) (119 + 109 * rock), (int) (79 + 155 * rock));
+        return ((int) (72 + 155 * rock) << 16) | ((int) (119 + 109 * rock) << 8) | (int) (79 + 155 * rock);
     }
 }

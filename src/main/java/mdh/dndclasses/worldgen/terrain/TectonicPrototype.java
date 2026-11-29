@@ -90,6 +90,21 @@ public final class TectonicPrototype {
             }
             block[cell & (BLOCK_SIZE - 1)] = value;
         }
+
+        void add(int cell, int plate, double value) {
+            if (dense != null) {
+                dense[cell * PLATES + plate] += value;
+                return;
+            }
+            int bucket = cell >> BLOCK_SHIFT;
+            int index = bucket * PLATES + plate;
+            double[] block = blocks[index];
+            if (block == null) {
+                blocks[index] = block = new double[BLOCK_SIZE];
+                occupied[bucket] |= 1 << plate;
+            }
+            block[cell & (BLOCK_SIZE - 1)] += value;
+        }
     }
 
     private final Plate[] plates = new Plate[PLATES];
@@ -305,6 +320,7 @@ public final class TectonicPrototype {
         double[] tension = resolution >= 8 ? fineTension : new double[cells];
         int[] moveX = new int[PLATES], moveZ = new int[PLATES];
         double[] fractionX = new double[PLATES], fractionZ = new double[PLATES];
+        int[][] targetX = new int[PLATES][side], targetZ = new int[PLATES][side];
         double[][] extensionByFace = new double[4][PLATES * PLATES];
         for (int q = 0; q < PLATES; q++) {
             double x = plates[q].vx * dt * resolution, z = plates[q].vz * dt * resolution;
@@ -312,6 +328,10 @@ public final class TectonicPrototype {
             moveZ[q] = (int) Math.floor(z);
             fractionX[q] = x - moveX[q];
             fractionZ[q] = z - moveZ[q];
+            for (int i = 0; i < side; i++) {
+                targetX[q][i] = wrapOnce(i + moveX[q], side);
+                targetZ[q][i] = wrapOnce(i + moveZ[q], side) * side;
+            }
             for (int p = 0; p < PLATES; p++) {
                 for (int d = 0; d < 4; d++) {
                     extensionByFace[d][p * PLATES + q] = Math.max(0, (plates[q].vx - plates[p].vx) * DX[d]
@@ -321,21 +341,23 @@ public final class TectonicPrototype {
         }
         for (int i = 0; i < cells; i++) {
             int p = previous.plate[i];
-            int col = i % side, row = i - col;
+            int cz = i / side, col = i - cz * side, row = i - col;
             double relief = previous.height[i] - base(previous.land[i], previous.thickness[i], previous.age[i]);
             double stretchedLand = previous.stretch[i] * previous.land[i];
             for (int candidates = previous.shares.candidates(i); candidates != 0; candidates &= candidates - 1) {
                 int q = Integer.numberOfTrailingZeros(candidates);
                 double share = previous.shares.get(i, q);
                 if (share == 0) continue;
-                int ix = moveX[q], iz = moveZ[q];
+                int ix = targetX[q][col], iz = targetZ[q][cz];
+                int east = ix + 1 == side ? 0 : ix + 1, south = iz + side == cells ? 0 : iz + side;
                 double fx = fractionX[q], fz = fractionZ[q];
                 for (int dz = 0; dz <= 1; dz++) {
+                    int targetRow = dz == 0 ? iz : south;
                     for (int dx = 0; dx <= 1; dx++) {
                         double w = share * (dx == 0 ? 1 - fx : fx) * (dz == 0 ? 1 - fz : fz);
                         if (w == 0) continue;
-                        int j = wrapOnce(row + (iz + dz) * side, cells) + wrapOnce(col + ix + dx, side);
-                        next.shares.set(j, q, next.shares.get(j, q) + w);
+                        int j = targetRow + (dx == 0 ? ix : east);
+                        next.shares.add(j, q, w);
                         cover[j] += w;
                         next.land[j] += previous.land[i] * w;
                         next.thickness[j] += previous.thickness[i] * w;
@@ -401,6 +423,7 @@ public final class TectonicPrototype {
             int incumbent = previous.plate[i], winner = incumbent;
             double best = next.shares.get(i, incumbent);
             int material = next.shares.candidates(i);
+            double retained = 0, incomingMass = Math.max(1e-8, incoming);
             for (int candidates = material; candidates != 0; candidates &= candidates - 1) {
                 int p = Integer.numberOfTrailingZeros(candidates);
                 double vote = next.shares.get(i, p);
@@ -408,16 +431,12 @@ public final class TectonicPrototype {
                     winner = p;
                     best = vote;
                 }
-            }
-            next.plate[i] = winner;
-            double retained = 0;
-            for (int candidates = material; candidates != 0; candidates &= candidates - 1) {
-                int p = Integer.numberOfTrailingZeros(candidates);
-                double share = next.shares.get(i, p) / Math.max(1e-8, incoming);
+                double share = vote / incomingMass;
                 share = share >= 0.0001 ? share : 0;
                 next.shares.set(i, p, share);
                 retained += share;
             }
+            next.plate[i] = winner;
             if (retained == 0) next.shares.set(i, winner, 1);
             else for (int candidates = material; candidates != 0; candidates &= candidates - 1) {
                 int p = Integer.numberOfTrailingZeros(candidates);
@@ -1197,6 +1216,7 @@ public final class TectonicPrototype {
                   <option value="drainage">最终水文</option>
                 </select></label>
                 <p id="legend"></p>
+                %s
                 <p>↑ 北（−Z） · → 东（+X） · 左上角是 (0, 0)。经过图幅中线后，游戏坐标从 +31,359 环绕至 −31,360。</p>
                 <main>
                   <section data-grid="256"><h2>256 方块 / 格</h2>
@@ -1324,7 +1344,9 @@ public final class TectonicPrototype {
                   refresh();
                 </script>
                 </html>
-                """.formatted(land * 100, seedOptions, stepOptions, fineDirectories, tileDirectories, TILE_CELLS,
+                """.formatted(land * 100, seedOptions, stepOptions,
+                        finalOnly ? "<p><a href=\"blocks.html\">Minecraft 方块采样与验收坐标</a></p>" : "",
+                        fineDirectories, tileDirectories, TILE_CELLS,
                         WorldTopology.DEFAULT_SIDE / 32, fineOnly, finalOnly));
     }
 

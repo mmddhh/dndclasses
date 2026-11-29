@@ -173,6 +173,18 @@ public final class TerrainModel {
         return clamp(noise + coast + windward + monsoon - rainShadow - altitudeDry, 0.0D, 1.0D);
     }
 
+    double tectonicHumidity(int x, int z, int height, TectonicSnapshot map) {
+        double lat = latitude(z);
+        int wind = lat < 0.28 || lat > 0.72 ? 1 : -1;
+        int upwind = map.naturalGround(x + wind * 160, z);
+        int downwind = map.naturalGround(x - wind * 160, z);
+        return clamp(humidityNoise.sample(x, z) + (lat > 0.55 ? 0.05 : 0)
+                + (Math.min(upwind, downwind) <= SEA_LEVEL ? 0.13 : 0)
+                + clamp((height - downwind) / 420.0, 0, 0.10)
+                - clamp((upwind - height) / 320.0, 0, 0.30)
+                - Math.max(0, height - SEA_LEVEL) * 0.0015, 0, 1);
+    }
+
     public Biome biome(int x, int z) {
         return biome(x, z, height(x, z), TerrainLandform.Type.PLAINS);
     }

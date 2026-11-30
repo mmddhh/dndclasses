@@ -372,10 +372,16 @@ public final class TectonicSnapshot {
             double wa = surface[a] == 2 ? w0 : 0, wb = surface[b] == 2 ? w1 : 0;
             double wc = surface[c] == 2 ? w2 : 0, wd = surface[d] == 2 ? w3 : 0;
             double total = wa + wb + wc + wd;
-            if (total + shoreNoise(x, z) * 0.16 > 0.52) {
+            if (total > 0.48) {
                 int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
                 int stage = fill[dominant];
-                if (ground < stage) kind = 70 + stage;
+                if (ground < stage) {
+                    kind = 70 + stage;
+                    // Near the outline, limit the incision to a continuous shallow shelf.
+                    // Use the same contour for water membership and bottom height.
+                    int shelf = stage - 1 - (int) Math.floor((total - 0.48) * 12);
+                    ground = Math.max(ground, shelf);
+                }
             }
         }
         return ((long) kind << 32) | (ground & 0xffffffffL);

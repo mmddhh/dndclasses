@@ -3,6 +3,7 @@ package mdh.dndclasses.worldgen.terrain;
 /** Mountains follow the white contour in the atlas. Distance inward supplies the ridge relief. */
 final class TectonicMountains {
     static final int WHITE = 110;
+    private static final double FACE = Math.tan(Math.toRadians(50));
     private final int side;
     private final short[] distance, support;
     private final long seed;
@@ -46,21 +47,31 @@ final class TectonicMountains {
         }
     }
 
-    int elevation(int x, int z, double original) {
+    int elevation(int x, int z, double original, TectonicSnapshot map) {
         double base = Math.min(original, WHITE + TectonicSnapshot.SEA);
         double mask = Math.max(0, original - WHITE - TectonicSnapshot.SEA);
         if (mask == 0) return (int) Math.round(base);
         double d = field(distance, x, z) / 10, width = field(support, x, z) / 10;
-        double n = noise(x, z, 56), detail = noise(x, z, 14);
-        double inward = Math.max(0, d - 0.5 + n * 0.32);
-        double crest = Math.min(1, inward / Math.max(0.5, width - 0.5));
-        double fade = Math.min(1, mask / 5);
-        // 130 degrees on the inside of the foot means a 50 degree face.
-        // Limit height on broad belts without clipping the crest into a flat top.
-        double run = inward * 32;
-        double face = Math.tan(Math.toRadians(50)) * run;
-        double relief = (124 * face / (124 + face)) * Math.pow(crest, 1.35 + n * 0.24);
-        return (int) Math.round(base + fade * Math.max(0, relief + 8 * n + 3 * detail));
+        double inward = Math.max(0, d - 0.5) * 32;
+        if (mask < 2.0) {
+            double gx = (map.continuousGround(x + 4, z) - map.continuousGround(x - 4, z)) / 8;
+            double gz = (map.continuousGround(x, z + 4) - map.continuousGround(x, z - 4)) / 8;
+            double contourRun = mask / Math.max(0.015, Math.hypot(gx, gz));
+            inward = mix(contourRun, inward, fade(mask / 2));
+        }
+        double halfWidth = Math.max(0, width - 0.5) * 32;
+        double crestHeight = 126 * Math.tanh(FACE * halfWidth / 126);
+        double fromCrest = Math.max(0, width - d) * 32 / 0.6;
+        // Two flanks meet at a crest. No saturating height curve across the summit.
+        double roof = crestHeight - FACE * fromCrest;
+        double apron = FACE * inward;
+        double waist = halfWidth > 0 ? inward / halfWidth : 0;
+        // A broad belt needs a lower middle slope to fit within the available height.
+        double flank = Math.min(apron, Math.max(0, waist) * crestHeight
+                + Math.min(14, apron) * Math.max(0, 1 - waist));
+        double relief = Math.max(0, Math.min(apron, Math.max(flank, roof)));
+        double texture = Math.min(1, Math.max(0, (fromCrest - 8) / 22)) * Math.min(1, apron / 20);
+        return (int) Math.round(base + relief + texture * (4 * noise(x, z, 56) + 2 * noise(x, z, 14)));
     }
 
     private double field(short[] f, int x, int z) {

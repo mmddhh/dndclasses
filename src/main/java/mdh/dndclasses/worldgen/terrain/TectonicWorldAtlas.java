@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v8-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v9-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -121,6 +121,18 @@ final class TectonicWorldAtlas {
             blockSample(dir, html, columns, "ridge", "高山山脊", x, z);
             profile(html, columns, x, z, 1, 0, 320, "东西截面");
             profile(html, columns, x, z, 0, 1, 320, "南北截面");
+        }
+        for (int i = 0; i < side * side; i++) {
+            int flags = map.faults(i);
+            if (flags == 0) continue;
+            boolean east = (flags & 1) != 0;
+            int x = (i % side * 32 + (east ? 32 : 16)) % WorldTopology.DEFAULT_SIDE;
+            int z = (i / side * 32 + (east ? 16 : 32)) % WorldTopology.DEFAULT_SIDE;
+            var c = columns.sample(x, z);
+            if (c.ground() != TectonicSnapshot.RIFT_FLOOR || c.water() >= c.ground()) continue;
+            blockSample(dir, html, columns, "rift", "板块分离裂谷", x, z);
+            profile(html, columns, x, z, east ? 1 : 0, east ? 0 : 1, 42, "裂谷截面");
+            break;
         }
         Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
     }

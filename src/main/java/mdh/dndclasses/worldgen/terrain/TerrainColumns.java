@@ -71,11 +71,11 @@ public final class TerrainColumns {
             int ground = sample.ground(), water = sample.water();
             boolean lake = water > ground && !sample.ocean() && !sample.river();
             int biomeGround = ground;
-            boolean bank = sample.bank(), mouth = false;
+            boolean bank = sample.bank(), mouth = false, fault = false;
             if (water < ground && !bank) {
                 var features = details.at(x, z);
                 if (ground >= TectonicMountains.WHITE + SEA_LEVEL - 1) {
-                    int replacement = mountains.elevation(x, z, snapshot.continuousGround(x, z));
+                    int replacement = mountains.elevation(x, z, snapshot.continuousGround(x, z), snapshot);
                     ground += (int) Math.round((replacement - ground) * sample.buffer());
                 }
                 biomeGround = ground;
@@ -88,14 +88,22 @@ public final class TerrainColumns {
                         bank = true;
                     } else if (pond.distance(x, z) < 1.4) bank = true;
                 }
-                mouth = !bank && ground >= SEA_LEVEL + 32 && density.caveMouth(x, z);
+                if (!bank && sample.buffer() > 0) {
+                    double rift = snapshot.riftWeight(x, z) * sample.buffer();
+                    if (features.pond() != null) {
+                        rift *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
+                    }
+                    ground += (int) Math.round((TectonicSnapshot.RIFT_FLOOR - ground) * rift);
+                    fault = rift > 0;
+                }
+                mouth = !bank && !fault && ground >= SEA_LEVEL + 32 && density.caveMouth(x, z);
                 if (mouth && !snapshot.nearSurfaceWater(x, z)) {
                     int limit = ground - 12;
                     while (ground > limit && density.isCave(x, ground, z)) ground--;
                 }
             }
             double lowland = model.temperature(x, z, SEA_LEVEL);
-            double temperature = snowTemperature(lowland, ground);
+            double temperature = snowTemperature(lowland, fault ? biomeGround : ground);
             double humidity = !sample.ocean() && !lake && !sample.river()
                     ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
             TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
@@ -106,7 +114,7 @@ public final class TerrainColumns {
                     : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
             return new Column(ground, water, sample.river(), biome, temperature,
                     water > ground ? snowTemperature(lowland, water) : 0, bank,
-                    bank ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6);
+                    bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6);
         }
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;

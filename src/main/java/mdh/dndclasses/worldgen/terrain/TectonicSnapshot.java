@@ -13,7 +13,8 @@ public final class TectonicSnapshot {
     public static final String ID = "seed7_land60_step15";
     public static final String GENERATED = "world_seed_v1";
     public static final int SEA = 63;
-    private static final int MAGIC = 0x444E4401;
+    private static final int LEGACY_MAGIC = 0x444E4401;
+    private static final int MAGIC = 0x444E4402;
     private static final short DRY = -65;
     private static final int[] DX = {-1, 0, 1, -1, 1, -1, 0, 1};
     private static final int[] DZ = {-1, -1, -1, 0, 0, 1, 1, 1};
@@ -25,6 +26,9 @@ public final class TectonicSnapshot {
     private final int[] riverIndex;
     private final byte[] incoming;
     private final short[] fill;
+    private final byte[] faults;
+    private final boolean[] faultIndex;
+    static final int RIFT_FLOOR = -36;
     private final boolean[] shoreIndex;
     private static final int BANK_WIDTH = 4;
     private static final double INV_CELL = 1.0 / 32;
@@ -37,25 +41,33 @@ public final class TectonicSnapshot {
     float elevation(int cell) { return height[cell]; }
     boolean oceanCell(int cell) { return surface[cell] == 1; }
     boolean lakeCell(int cell) { return surface[cell] == 2; }
+    int faults(int cell) { return faults[cell]; }
     int riverRadius(int cell) { return width[cell]; }
     int riverDirection(int cell) { return direction[cell]; }
     static int riverDx(int direction) { return DX[direction]; }
     static int riverDz(int direction) { return DZ[direction]; }
 
     private TectonicSnapshot(WorldTopology topology, float[] height, short[] water,
-                             byte[] direction, byte[] width, byte[] surface) {
+                             byte[] direction, byte[] width, byte[] surface, byte[] faults) {
         this.topology = topology;
         this.height = height;
         this.water = water;
         this.direction = direction;
         this.width = width;
         this.surface = surface;
+        this.faults = faults;
         int side = topology.gridSize();
+        faultIndex = new boolean[height.length];
         riverIndex = new int[height.length];
         incoming = new byte[height.length];
         fill = water.clone();
         shoreIndex = new boolean[height.length];
         for (int i = 0; i < direction.length; i++) {
+            if (faults[i] != 0) {
+                for (int z = -1; z <= 1; z++) {
+                    for (int x = -1; x <= 1; x++) faultIndex[neighbor(side, i, x, z)] = true;
+                }
+            }
             int d = direction[i];
             if (d < 0) continue;
             int j = neighbor(side, i, DX[d], DZ[d]);
@@ -134,7 +146,7 @@ public final class TectonicSnapshot {
 
     public static TectonicSnapshot loadOrGenerate(Path saveRoot, long seed) {
         Path dir = saveRoot.resolve("data").resolve("dndclasses");
-        Path file = dir.resolve(GENERATED + "-" + seed + ".bin.gz");
+        Path file = dir.resolve("world_seed_v2-" + seed + ".bin.gz");
         var logger = System.getLogger(TectonicSnapshot.class.getName());
         try {
             if (Files.exists(file)) {
@@ -175,7 +187,9 @@ public final class TectonicSnapshot {
 
     public static TectonicSnapshot read(InputStream source) throws IOException {
         try (var in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(source)))) {
-            if (in.readInt() != MAGIC || in.readInt() != WorldTopology.DEFAULT_SIDE || in.readInt() != 32) {
+            int magic = in.readInt();
+            if ((magic != MAGIC && magic != LEGACY_MAGIC)
+                    || in.readInt() != WorldTopology.DEFAULT_SIDE || in.readInt() != 32) {
                 throw new IOException("Unsupported tectonic snapshot");
             }
             var topology = new WorldTopology(WorldTopology.DEFAULT_SIDE, 32);
@@ -183,6 +197,7 @@ public final class TectonicSnapshot {
             float[] height = new float[size];
             short[] water = new short[size];
             byte[] direction = new byte[size], width = new byte[size], surface = new byte[size];
+            byte[] faults = new byte[size];
             for (int i = 0; i < size; i++) {
                 height[i] = in.readFloat();
                 water[i] = in.readShort();
@@ -194,8 +209,12 @@ public final class TectonicSnapshot {
                     throw new IOException("Invalid snapshot cell " + i);
                 }
             }
+            if (magic == MAGIC) in.readFully(faults);
+            for (byte flags : faults) {
+                if ((flags & ~3) != 0) throw new IOException("Invalid tectonic fault flags");
+            }
             if (in.read() != -1) throw new IOException("Trailing snapshot data");
-            return new TectonicSnapshot(topology, height, water, direction, width, surface);
+            return new TectonicSnapshot(topology, height, water, direction, width, surface, faults);
         }
     }
 
@@ -211,10 +230,12 @@ public final class TectonicSnapshot {
                 out.writeByte(map.width[i]);
                 out.writeByte(map.surface[i]);
             }
+            out.write(map.faults);
         }
     }
 
-    static TectonicSnapshot from(double[] terrain, boolean[] sea, double[] lakeLevel, PreviewHydrology.Result rivers) {
+    static TectonicSnapshot from(double[] terrain, boolean[] sea, double[] lakeLevel, PreviewHydrology.Result rivers,
+                                 byte[] faults) {
         var topology = new WorldTopology(WorldTopology.DEFAULT_SIDE, 32);
         int side = topology.gridSize(), size = terrain.length;
         float[] height = new float[size];
@@ -257,7 +278,31 @@ public final class TectonicSnapshot {
         for (int i = 0; i < size; i++) {
             if (width[i] > 0 && water[i] == DRY) throw new IllegalStateException("Unresolved river level: " + i);
         }
-        return new TectonicSnapshot(topology, height, water, direction, width, surface);
+        return new TectonicSnapshot(topology, height, water, direction, width, surface, faults);
+    }
+
+    double riftWeight(int x, int z) {
+        int side = topology.gridSize(), i = (z >> 5) * side + (x >> 5);
+        if (!faultIndex[i]) return 0;
+        int rx = x & 31, rz = z & 31;
+        double closest = 18 * 18;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int flags = faults[neighbor(side, i, dx, dz)];
+                if (flags == 0) continue;
+                int u = rx - dx * 32, v = rz - dz * 32;
+                if ((flags & 1) != 0) closest = Math.min(closest, distanceToFace(u, v));
+                if ((flags & 2) != 0) closest = Math.min(closest, distanceToFace(v, u));
+            }
+        }
+        if (closest >= 18 * 18) return 0;
+        double t = clamp((18 - Math.sqrt(closest)) / 15);
+        return t * t * (3 - 2 * t);
+    }
+
+    private static int distanceToFace(int across, int along) {
+        int u = across - 32, v = along - Math.max(0, Math.min(32, along));
+        return u * u + v * v;
     }
 
     private static short level(double relative) {

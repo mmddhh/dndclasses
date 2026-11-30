@@ -8,7 +8,6 @@ import mdh.dndclasses.worldgen.terrain.WorldTopology;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.data.worldgen.Carvers;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -27,16 +26,6 @@ import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.levelgen.GenerationStep;
-import net.minecraft.world.level.levelgen.Aquifer;
-import net.minecraft.world.level.levelgen.LegacyRandomSource;
-import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
-import net.minecraft.world.level.levelgen.VerticalAnchor;
-import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.carver.CanyonCarverConfiguration;
-import net.minecraft.world.level.levelgen.carver.CarvingContext;
-import net.minecraft.world.level.levelgen.carver.WorldCarver;
-import net.minecraft.world.level.levelgen.heightproviders.ConstantHeight;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
@@ -48,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
-import java.util.Optional;
 
 /**
  * First in-game terrain adapter. It deliberately uses a finite vanilla world (no SpatialLoop yet)
@@ -78,8 +66,6 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     private static final BlockState ICE = Blocks.ICE.defaultBlockState();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final BlockState FOUNDATION = Blocks.COBBLESTONE.defaultBlockState();
-    private static final Aquifer.FluidStatus DRY_CANYON = new Aquifer.FluidStatus(MIN_Y, AIR);
-    private static final Aquifer CANYON_AQUIFER = Aquifer.createDisabled((x, y, z) -> DRY_CANYON);
 
     private volatile TerrainColumns columns;
 
@@ -141,64 +127,6 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     public void applyCarvers(WorldGenRegion region, long seed, RandomState randomState,
                              BiomeManager biomeManager, StructureManager structureManager,
                              ChunkAccess chunk, net.minecraft.world.level.levelgen.GenerationStep.Carving step) {
-        if (!usesSnapshot() || step != GenerationStep.Carving.AIR || !(chunk instanceof ProtoChunk proto)) return;
-        var registry = region.registryAccess();
-        var configured = registry.registryOrThrow(Registries.CONFIGURED_CARVER).getHolderOrThrow(Carvers.CANYON).value();
-        if (!(configured.config() instanceof CanyonCarverConfiguration vanilla)) return;
-        var random = new WorldgenRandom(new LegacyRandomSource(0));
-        var origin = chunk.getPos();
-        var mask = proto.getOrCreateCarvingMask(step);
-        var sampler = columns;
-        CarvingContext context = null;
-        for (int dz = -8; dz <= 8; dz++) {
-            for (int dx = -8; dx <= 8; dx++) {
-                var start = new net.minecraft.world.level.ChunkPos(origin.x + dx, origin.z + dz);
-                random.setLargeFeatureSeed(seed ^ 0x551C6D3FL, start.x, start.z);
-                if (!WorldCarver.CANYON.isStartChunk(vanilla, random)) continue;
-                var column = sampler.sample(start.getMiddleBlockX(), start.getMiddleBlockZ());
-                if (column.water() > column.ground() || column.bank()) continue;
-                if (context == null) {
-                    var settings = registry.registryOrThrow(Registries.NOISE_SETTINGS)
-                            .getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD);
-                    var adapter = new NoiseBasedChunkGenerator(biomeSource, settings) {
-                        @Override public int getGenDepth() { return HEIGHT; }
-                        @Override public int getMinY() { return MIN_Y; }
-                    };
-                    context = new CarvingContext(adapter, registry, chunk.getHeightAccessorForGeneration(),
-                            null, randomState, settings.value().surfaceRule()) {
-                        @Override
-                        public Optional<BlockState> topMaterial(Function<BlockPos, Holder<Biome>> biomes,
-                                                                 ChunkAccess target, BlockPos pos, boolean fluid) {
-                            return Optional.of(GRASS);
-                        }
-                    };
-                    var protectedColumns = new boolean[256];
-                    for (int z = 0; z < 16; z++) {
-                        for (int x = 0; x < 16; x++) {
-                            int wx = origin.getBlockX(x), wz = origin.getBlockZ(z);
-                            protectedColumns[(z << 4) | x] = protectsWater(sampler, wx, wz);
-                        }
-                    }
-                    mask.setAdditionalMask((x, y, z) -> protectedColumns[((z & 15) << 4) | (x & 15)]);
-                }
-                var canyon = new CanyonCarverConfiguration(vanilla.probability,
-                        ConstantHeight.of(VerticalAnchor.absolute(column.ground() - 5)),
-                        vanilla.yScale, vanilla.lavaLevel, vanilla.debugSettings, vanilla.replaceable,
-                        vanilla.verticalRotation, vanilla.shape);
-                WorldCarver.CANYON.carve(context, canyon, chunk, biomeManager::getBiome, random,
-                        CANYON_AQUIFER, start, mask);
-            }
-        }
-    }
-
-    private static boolean protectsWater(TerrainColumns sampler, int x, int z) {
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                var column = sampler.sample(x + dx, z + dz);
-                if (column.water() > column.ground() || column.bank()) return true;
-            }
-        }
-        return false;
     }
 
     @Override
@@ -379,6 +307,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
             // Broad patches of each material, with gravel favored in cold water and uplands.
             return column.groundTemperature() + snowJitter(x * 3, z * 3) * 12 > 12 ? SAND : GRAVEL;
         }
+        if (column.ground() < 0 && column.water() < column.ground()) return DEEPSLATE;
         if (column.river() || column.ground() < SEA_LEVEL - 2) {
             return GRAVEL;
         }

@@ -771,6 +771,23 @@ public final class TectonicPrototype {
         }
     }
 
+    private byte[] divergentFaults(Crust crust) {
+        byte[] faults = new byte[cells];
+        for (int i = 0; i < cells; i++) {
+            if (crust.land[i] < 0.42 || crust.height[i] < 10) continue;
+            Plate a = plates[crust.plate[i]];
+            for (int axis = 0; axis < 2; axis++) {
+                int j = neighbor(i, 1 - axis, axis);
+                Plate b = plates[crust.plate[j]];
+                if (a == b || crust.land[j] < 0.42 || crust.height[j] < 10) continue;
+                double opening = axis == 0 ? b.vx - a.vx : b.vz - a.vz;
+                double stretch = (crust.stretch[i] + crust.stretch[j]) * 0.5;
+                if (opening >= 0.18 && stretch >= 0.08) faults[i] |= (byte) (1 << axis);
+            }
+        }
+        return faults;
+    }
+
     private TectonicSnapshot run(Path dir, long seed, int substeps, boolean traceRift, boolean timed,
                                 int steps, java.util.function.IntConsumer progress) throws IOException {
         if (dir != null) Files.createDirectories(dir);
@@ -823,6 +840,7 @@ public final class TectonicPrototype {
             throw new IllegalStateException("Continental mass drift: " + startingMass + " -> " + endingMass);
         }
         int finalFragments = dir == null ? 0 : smallFragments(crust.plate);
+        byte[] faults = resolution == 8 ? divergentFaults(crust) : null;
         crust = null;
         advanceScratch = null;
         fineScratch = fineCover = fineUplift = fineTension = null;
@@ -835,7 +853,7 @@ public final class TectonicPrototype {
         }
         var rivers = PreviewHydrology.build(side, resolution, height, water.sea, water.spill,
                 water.order, water.receiver, water.rain, water.flow, evaporation);
-        if (dir == null) return TectonicSnapshot.from(height, water.sea, rivers.lakeLevel(), rivers);
+        if (dir == null) return TectonicSnapshot.from(height, water.sea, rivers.lakeLevel(), rivers, faults);
         int seaRoutes = 0, basinRoutes = 0;
         int[] basinCells = new int[5];
         int[] previousChannels = new int[cells];
@@ -870,7 +888,7 @@ public final class TectonicPrototype {
         images += System.nanoTime() - phase;
         if (timed && resolution == 8) {
             TectonicSnapshot.write(dir.resolve("world.bin.gz"),
-                    TectonicSnapshot.from(height, water.sea, rivers.lakeLevel(), rivers));
+                    TectonicSnapshot.from(height, water.sea, rivers.lakeLevel(), rivers, faults));
         }
         if (timed) {
             long seaCells = 0;

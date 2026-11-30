@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v7-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v8-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -102,19 +102,14 @@ final class TectonicWorldAtlas {
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
         TectonicDetails.Pond pond = null;
         int ridge = -1;
-        TectonicDetails.Rift rift = null;
-        for (int z = 128; z < WorldTopology.DEFAULT_SIDE && (pond == null || rift == null); z += 256) {
-            for (int x = 128; x < WorldTopology.DEFAULT_SIDE && (pond == null || rift == null); x += 256) {
+        for (int z = 128; z < WorldTopology.DEFAULT_SIDE && pond == null; z += 256) {
+            for (int x = 128; x < WorldTopology.DEFAULT_SIDE && pond == null; x += 256) {
                 var features = columns.tectonicDetails(x, z);
                 if (pond == null) pond = features.pond();
-                if (rift == null && features.rift() != null && !map.nearSurfaceWater(features.rift().x(), features.rift().z())) {
-                    rift = features.rift();
-                }
 
             }
         }
         if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
-        if (rift != null) blockSample(dir, html, columns, "rift", "裂谷", rift.x(), rift.z());
         int crest = 0;
         for (int i = 0; i < side * side; i++) {
             if (map.elevation(i) < TectonicMountains.WHITE || map.oceanCell(i) || map.lakeCell(i)) continue;

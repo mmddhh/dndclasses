@@ -12,7 +12,7 @@ final class TectonicDetails {
     private final TerrainModel climate;
     private final long seed;
 
-    record Features(Pond pond, Rift rift) {}
+    record Features(Pond pond) {}
 
     record Pond(int x, int z, int radius, int water) {
         int depth(int px, int pz) {
@@ -22,17 +22,6 @@ final class TectonicDetails {
 
         double distance(int px, int pz) {
             return pondDistance(px - x, pz - z, radius);
-        }
-    }
-
-    record Rift(int x, int z, boolean alongX, int length) {
-        int incision(int px, int pz) {
-            int along = alongX ? px - x : pz - z;
-            int across = alongX ? pz - z : px - x;
-            if (Math.abs(along) >= length || Math.abs(across) >= 14) return 0;
-            double t = along / (double) length;
-            double u = Math.abs(across - 6 * t * (1 - t * t));
-            return (int) (24 * Math.max(0, Math.min(1, (1 - Math.abs(t)) * 3) - u / 10));
         }
     }
 
@@ -55,11 +44,7 @@ final class TectonicDetails {
         var random = random(x0, z0);
         int x = x0 + 128 + random.nextInt(-12, 13), z = z0 + 128 + random.nextInt(-12, 13);
         int ground = map.naturalGround(x, z);
-        Rift rift = null;
         Pond pond = null;
-        if (ground >= 84 && random.nextInt(13) == 0) {
-            rift = new Rift(x, z, random.nextBoolean(), random.nextInt(40, 80));
-        }
         if (ground >= 65 && ground <= 82 && random.nextInt(4) == 0
                 && climate.tectonicHumidity(x, z, ground, map) >= 0.64) {
             int radius = random.nextInt(5, 12), rim = Integer.MAX_VALUE;
@@ -74,10 +59,9 @@ final class TectonicDetails {
             }
             if (clear && Math.abs(ground - rim) <= 4) {
                 pond = new Pond(x, z, radius, rim - 1);
-                rift = null;
             }
         }
-        return new Features(pond, rift);
+        return new Features(pond);
     }
 
     private SplittableRandom random(int x, int z) {

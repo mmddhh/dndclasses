@@ -70,6 +70,7 @@ public final class TerrainColumns {
             var sample = snapshot.sample(x, z);
             int ground = sample.ground(), water = sample.water();
             boolean lake = water > ground && !sample.ocean() && !sample.river();
+            int biomeGround = ground;
             boolean bank = sample.bank(), mouth = false;
             if (water < ground && !bank) {
                 var features = details.at(x, z);
@@ -77,9 +78,7 @@ public final class TerrainColumns {
                     int replacement = mountains.elevation(x, z, snapshot.continuousGround(x, z));
                     ground += (int) Math.round((replacement - ground) * sample.buffer());
                 }
-                if (features.rift() != null && sample.buffer() == 1 && !snapshot.nearSurfaceWater(x, z)) {
-                    ground -= features.rift().incision(x, z);
-                }
+                biomeGround = ground;
                 if (features.pond() != null) {
                     var pond = features.pond();
                     int depth = pond.depth(x, z);
@@ -97,12 +96,12 @@ public final class TerrainColumns {
             }
             double lowland = model.temperature(x, z, SEA_LEVEL);
             double temperature = snowTemperature(lowland, ground);
-            double humidity = water < ground ? model.tectonicHumidity(x, z, ground, snapshot) : 0;
+            double humidity = !sample.ocean() && !lake && !sample.river()
+                    ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
             TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
                     : lake || sample.river() ? TerrainModel.Biome.RIVER
-                    : ground < water ? TerrainModel.Biome.SWAMP
-                    : lowland <= -2.5 && ground < SEA_LEVEL + 95 ? TerrainModel.Biome.TUNDRA
-                    : ground >= SEA_LEVEL + 90 ? TerrainModel.Biome.MOUNTAINS
+                    : lowland <= -2.5 && biomeGround < SEA_LEVEL + 95 ? TerrainModel.Biome.TUNDRA
+                    : biomeGround >= SEA_LEVEL + 90 ? TerrainModel.Biome.MOUNTAINS
                     : lowland > 17 && humidity < 0.32 ? TerrainModel.Biome.DESERT
                     : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
             return new Column(ground, water, sample.river(), biome, temperature,

@@ -54,8 +54,12 @@ final class TectonicMountains {
         double n = noise(x, z, 56), detail = noise(x, z, 14);
         double inward = Math.max(0, d - 0.5 + n * 0.32);
         double crest = Math.min(1, inward / Math.max(0.5, width - 0.5));
-        double fade = Math.min(1, mask / 10);
-        double relief = Math.min(124, 29 * Math.sqrt(inward)) * Math.pow(crest, 0.88 + n * 0.28);
+        double fade = Math.min(1, mask / 5);
+        // 130 degrees on the inside of the foot means a 50 degree face.
+        // Limit height on broad belts without clipping the crest into a flat top.
+        double run = inward * 32;
+        double face = Math.tan(Math.toRadians(50)) * run;
+        double relief = (124 * face / (124 + face)) * Math.pow(crest, 1.35 + n * 0.24);
         return (int) Math.round(base + fade * Math.max(0, relief + 8 * n + 3 * detail));
     }
 

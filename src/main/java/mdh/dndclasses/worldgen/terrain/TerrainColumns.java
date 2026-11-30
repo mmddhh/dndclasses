@@ -69,6 +69,7 @@ public final class TerrainColumns {
         if (snapshot != null) {
             var sample = snapshot.sample(x, z);
             int ground = sample.ground(), water = sample.water();
+            boolean lake = water > ground && !sample.ocean() && !sample.river();
             boolean bank = sample.bank(), mouth = false;
             if (water < ground && !bank) {
                 var features = details.at(x, z);
@@ -98,6 +99,7 @@ public final class TerrainColumns {
             double temperature = snowTemperature(lowland, ground);
             double humidity = water < ground ? model.tectonicHumidity(x, z, ground, snapshot) : 0;
             TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
+                    : lake || sample.river() ? TerrainModel.Biome.RIVER
                     : ground < water ? TerrainModel.Biome.SWAMP
                     : lowland <= -2.5 && ground < SEA_LEVEL + 95 ? TerrainModel.Biome.TUNDRA
                     : ground >= SEA_LEVEL + 90 ? TerrainModel.Biome.MOUNTAINS

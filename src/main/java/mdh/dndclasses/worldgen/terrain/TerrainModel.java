@@ -260,7 +260,7 @@ public final class TerrainModel {
             case TUNDRA -> -0.15D;
             case MOUNTAINS -> -0.18D;
             case DESERT -> -0.25D;
-            case OCEAN -> -1.00D;
+            case OCEAN, RIVER -> -1.00D;
         };
     }
 
@@ -285,7 +285,8 @@ public final class TerrainModel {
         SWAMP,
         DESERT,
         HILLS,
-        MOUNTAINS
+        MOUNTAINS,
+        RIVER
     }
 
     /**

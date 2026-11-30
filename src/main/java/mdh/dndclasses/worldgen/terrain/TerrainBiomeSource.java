@@ -28,7 +28,6 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     private static volatile Map<TerrainModel.Biome, Holder<Biome>> holders = Map.of();
     private static volatile Holder<Biome> fallback;
-    private static volatile Holder<Biome> river;
 
     private volatile TerrainColumns columns;
     private final Optional<String> snapshot;
@@ -67,6 +66,7 @@ public final class TerrainBiomeSource extends BiomeSource {
         Registry<Biome> registry = access.registryOrThrow(Registries.BIOME);
         EnumMap<TerrainModel.Biome, Holder<Biome>> map = new EnumMap<>(TerrainModel.Biome.class);
         map.put(TerrainModel.Biome.OCEAN, holder(registry, "ocean"));
+        map.put(TerrainModel.Biome.RIVER, holder(registry, "river"));
         map.put(TerrainModel.Biome.BEACH, holder(registry, "beach"));
         map.put(TerrainModel.Biome.TUNDRA, holder(registry, "snowy_plains"));
         map.put(TerrainModel.Biome.TAIGA, holder(registry, "taiga"));
@@ -80,7 +80,6 @@ public final class TerrainBiomeSource extends BiomeSource {
         map.put(TerrainModel.Biome.MOUNTAINS, holder(registry, "jagged_peaks"));
         holders = Map.copyOf(map);
         fallback = holder(registry, "plains");
-        river = holder(registry, "river");
     }
 
     private static Holder<Biome> holder(Registry<Biome> registry, String path) {
@@ -95,9 +94,7 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     @Override
     protected Stream<Holder<Biome>> collectPossibleBiomes() {
-        Holder<Biome> riverBiome = river;
-        return riverBiome == null ? holders.values().stream()
-                : Stream.concat(holders.values().stream(), Stream.of(riverBiome));
+        return holders.values().stream();
     }
 
     @Override
@@ -106,10 +103,7 @@ public final class TerrainBiomeSource extends BiomeSource {
         int x = quartX << 2;
         int z = quartZ << 2;
         TerrainColumns.Column column = columns.sample(x, z);
-        if (column.river()) {
-            return river;
-        }
-        Holder<Biome> holder = holders.get(column.biome());
+        Holder<Biome> holder = holders.get(column.river() ? TerrainModel.Biome.RIVER : column.biome());
         return holder != null ? holder : fallback;
     }
 }

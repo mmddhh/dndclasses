@@ -317,7 +317,7 @@ public record TerrainGrid(WorldTopology topology, long seed, short[] height, byt
 
     private static Color terrainColorForBiome(TerrainModel.Biome biome) {
         return switch (biome) {
-            case OCEAN -> new Color(38, 92, 150);
+            case OCEAN, RIVER -> new Color(38, 92, 150);
             case BEACH -> new Color(210, 196, 140);
             case TUNDRA -> new Color(170, 185, 190);
             case TAIGA -> new Color(70, 105, 85);

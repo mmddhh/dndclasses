@@ -29,6 +29,7 @@ public final class TerrainColumns {
     private final TerrainBiomeResolver resolver;
     private final TectonicSnapshot snapshot;
     private final TectonicDetails details;
+    private final TectonicMountains mountains;
     private final ThreadLocal<Cache> cache = ThreadLocal.withInitial(Cache::new);
 
     public TerrainColumns(long seed) {
@@ -42,6 +43,7 @@ public final class TerrainColumns {
         density = new TerrainDensity(TOPOLOGY, seed);
         resolver = new TerrainBiomeResolver(model, density);
         details = snapshot == null ? null : new TectonicDetails(snapshot, model, seed);
+        mountains = snapshot == null ? null : new TectonicMountains(snapshot, seed);
     }
 
     public long seed() {
@@ -50,10 +52,6 @@ public final class TerrainColumns {
 
     TectonicDetails.Features tectonicDetails(int x, int z) {
         return details.at(x, z);
-    }
-
-    TectonicDetails.Ridge tectonicRidge(int x, int z) {
-        return details.ridgeAt(x, z);
     }
 
     public boolean isCave(int x, int y, int z, Column column) {
@@ -74,10 +72,10 @@ public final class TerrainColumns {
             boolean bank = sample.bank(), mouth = false;
             if (water < ground && !bank) {
                 var features = details.at(x, z);
-                var ridge = details.ridgeAt(x, z);
-                double foot = TectonicDetails.foothill(ground);
-                double replacement = ridge == null ? foot : ridge.elevation(x, z, foot);
-                ground += (int) Math.round((replacement - ground) * sample.buffer());
+                if (ground >= TectonicMountains.WHITE + SEA_LEVEL - 1) {
+                    int replacement = mountains.elevation(x, z, snapshot.continuousGround(x, z));
+                    ground += (int) Math.round((replacement - ground) * sample.buffer());
+                }
                 if (features.rift() != null && sample.buffer() == 1 && !snapshot.nearSurfaceWater(x, z)) {
                     ground -= features.rift().incision(x, z);
                 }

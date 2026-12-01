@@ -16,7 +16,7 @@ public final class TerrainColumns {
 
     public record Column(int ground, int water, boolean river, TerrainModel.Biome biome,
                          double groundTemperature, double waterTemperature, boolean bank, int caveCover,
-                         boolean alpineIce) {
+                         boolean alpineIce, int boulder) {
     }
 
     private static final class Cache {
@@ -72,6 +72,7 @@ public final class TerrainColumns {
             int ground = sample.ground(), water = sample.water();
             boolean lake = water > ground && !sample.ocean() && !sample.river();
             int biomeGround = ground;
+            int boulder = 0;
             TerrainModel.Biome upland = null;
             boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
             if (water < ground && !bank) {
@@ -108,7 +109,11 @@ public final class TerrainColumns {
                     ground += (int) Math.round((TectonicSnapshot.RIFT_FLOOR - ground) * rift);
                     fault = rift > 0;
                 }
-                mouth = !bank && !fault && !alpine && ground >= SEA_LEVEL + 32 && density.caveMouth(x, z);
+                if (!bank && !fault && !alpine && features.boulder() != null) {
+                    boulder = features.boulder().relief(x, z);
+                    ground += boulder;
+                }
+                mouth = !bank && !fault && !alpine && boulder == 0 && ground >= SEA_LEVEL + 32 && density.caveMouth(x, z);
                 if (mouth && !snapshot.nearSurfaceWater(x, z)) {
                     int limit = ground - 12;
                     while (ground > limit && density.isCave(x, ground, z)) ground--;
@@ -132,7 +137,7 @@ public final class TerrainColumns {
                     : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
             return new Column(ground, water, sample.river(), biome, temperature,
                     water > ground ? snowTemperature(lowland, water) : 0, bank,
-                    bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6, ice);
+                    bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder);
         }
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;
@@ -148,7 +153,7 @@ public final class TerrainColumns {
         }
         TerrainModel.Biome biome = resolver.biomeAt(x, z, ground);
         return new Column(ground, water, river, biome, model.temperature(x, z, ground),
-                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false);
+                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false, 0);
     }
 
     private static double snowTemperature(double seaTemperature, int y) {

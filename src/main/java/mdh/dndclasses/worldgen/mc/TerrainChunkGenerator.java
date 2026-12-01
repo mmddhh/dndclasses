@@ -54,6 +54,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     private static final int HEIGHT = TerrainColumns.HEIGHT;
     private static final int SEA_LEVEL = TerrainColumns.SEA_LEVEL;
     private static final BlockState STONE = Blocks.STONE.defaultBlockState();
+    private static final BlockState MOSSY_STONE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
     private static final BlockState DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState();
     private static final BlockState BEDROCK = Blocks.BEDROCK.defaultBlockState();
     private static final BlockState WATER = Blocks.WATER.defaultBlockState();
@@ -305,6 +306,9 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
 
     private static BlockState groundState(TerrainColumns.Column column, int x, int z) {
         if (column.alpineIce()) return PACKED_ICE;
+        if (column.boulder() > 0) {
+            return column.groundTemperature() > 0 && snowJitter(x * 19, z * 19) > 0 ? MOSSY_STONE : STONE;
+        }
         if (column.bank()) {
             // Broad patches of each material, with gravel favored in cold water and uplands.
             return column.groundTemperature() + snowJitter(x * 3, z * 3) * 12 > 12 ? SAND : GRAVEL;

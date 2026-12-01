@@ -27,14 +27,16 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v14-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v15-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
+            long start = System.nanoTime();
             try {
                 export(dir, seed, map);
                 Files.writeString(marker, "seed=" + seed + "\n");
-                LOG.log(System.Logger.Level.INFO, "Tectonic atlas: " + dir.resolve("index.html"));
+                LOG.log(System.Logger.Level.INFO, "Tectonic atlas ({0} ms): {1}",
+                        (System.nanoTime() - start) / 1_000_000, dir.resolve("index.html"));
             } catch (IOException | RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "Could not export tectonic atlas to " + dir, e);
             } finally {
@@ -101,33 +103,53 @@ final class TectonicWorldAtlas {
         }
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
         TectonicDetails.Pond pond = null;
-        int ridge = -1, hills = -1, plateau = -1;
-        for (int z = 128; z < WorldTopology.DEFAULT_SIDE && pond == null; z += 256) {
-            for (int x = 128; x < WorldTopology.DEFAULT_SIDE && pond == null; x += 256) {
+        TectonicDetails.Boulder hillBoulder = null, plateauBoulder = null;
+        int ridge = -1, hills = -1, plateau = -1, snowGully = -1;
+        for (int z = 128; z < WorldTopology.DEFAULT_SIDE; z += 256) {
+            for (int x = 128; x < WorldTopology.DEFAULT_SIDE; x += 256) {
                 var features = columns.tectonicDetails(x, z);
                 if (pond == null) pond = features.pond();
-
+                var boulder = features.boulder();
+                if (boulder == null) continue;
+                var c = columns.sample(boulder.x(), boulder.z());
+                if (c.boulder() == 0) continue;
+                if (hillBoulder == null && c.biome() == TerrainModel.Biome.HILLS) hillBoulder = boulder;
+                if (plateauBoulder == null && c.biome() == TerrainModel.Biome.PLATEAU) plateauBoulder = boulder;
             }
+            if (pond != null && hillBoulder != null && plateauBoulder != null) break;
         }
         if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
+        if (hillBoulder != null) blockSample(dir, html, columns, "hill-boulder", "丘陵巨石", hillBoulder.x(), hillBoulder.z(), 48);
+        if (plateauBoulder != null) blockSample(dir, html, columns, "plateau-boulder", "高原巨石",
+                plateauBoulder.x(), plateauBoulder.z(), 48);
+        if (hillBoulder == null || plateauBoulder == null) html.append("<p>未找到")
+                .append(hillBoulder == null ? "丘陵巨石" : "").append(hillBoulder == null && plateauBoulder == null ? "、" : "")
+                .append(plateauBoulder == null ? "高原巨石" : "").append("的验收点。</p>");
         int crest = 0;
+        int plateauWidth = -1;
         for (int i = 0; i < side * side; i++) {
             double base = map.elevation(i) + TectonicSnapshot.SEA;
             if (map.oceanCell(i) || map.lakeCell(i)) continue;
             if (base <= TectonicMountains.MOUNTAIN_START) {
                 boolean hillCandidate = hills < 0 && base >= 120 && base < 135;
-                boolean plateauCandidate = plateau < 0 && base >= 154 && base < 157;
+                boolean plateauCandidate = base >= 150 && base <= 160;
+                int width = plateauCandidate ? plateauNeighbors(map, i % side, i / side, side) : -1;
+                plateauCandidate = width > plateauWidth;
                 if (hillCandidate || plateauCandidate) {
                     var c = columns.sample(i % side * 32 + 16, i / side * 32 + 16);
                     if (!c.bank() && c.water() < c.ground() && c.groundTemperature() > 2) {
                         if (hillCandidate && c.biome() == TerrainModel.Biome.HILLS) hills = i;
-                        if (plateauCandidate && c.biome() == TerrainModel.Biome.PLATEAU) plateau = i;
+                        if (plateauCandidate && c.biome() == TerrainModel.Biome.PLATEAU) {
+                            plateau = i;
+                            plateauWidth = width;
+                        }
                     }
                 }
                 continue;
             }
-            int y = columns.sample(i % side * 32 + 16, i / side * 32 + 16).ground();
-            if (y > crest) { crest = y; ridge = i; }
+            var peak = columns.sample(i % side * 32 + 16, i / side * 32 + 16);
+            if (peak.ground() > crest) { crest = peak.ground(); ridge = i; }
+            if (snowGully < 0 && peak.alpineIce()) snowGully = i;
         }
         if (hills >= 0) uplandSample(dir, html, columns, "hills", "丘陵草甸", hills, side);
         if (plateau >= 0) uplandSample(dir, html, columns, "plateau", "开阔高原", plateau, side);
@@ -137,6 +159,9 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, 1, 0, 320, "东西截面");
             profile(html, columns, x, z, 0, 1, 320, "南北截面");
         }
+        if (snowGully >= 0) blockSample(dir, html, columns, "snow-gully", "高山雪槽",
+                snowGully % side * 32 + 16, snowGully / side * 32 + 16);
+        else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
         int basin = -1, basinY = 99;
         for (int i = 0; i < side * side; i++) {
             int stage = map.alpineLakeLevel(i);
@@ -168,6 +193,18 @@ final class TectonicWorldAtlas {
             break;
         }
         Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
+    }
+
+    private static int plateauNeighbors(TectonicSnapshot map, int x, int z, int side) {
+        int count = 0;
+        for (int dz = -4; dz <= 4; dz += 2) {
+            for (int dx = -4; dx <= 4; dx += 2) {
+                int i = Math.floorMod(z + dz, side) * side + Math.floorMod(x + dx, side);
+                double y = map.elevation(i) + TectonicSnapshot.SEA;
+                if (y >= 150 && y <= 160 && !map.oceanCell(i) && !map.lakeCell(i)) count++;
+            }
+        }
+        return count;
     }
 
     private static void uplandSample(Path dir, StringBuilder html, TerrainColumns columns,
@@ -223,7 +260,7 @@ final class TectonicWorldAtlas {
                 var c = columns.sample(x + dx * span / size - span / 2, z + dz * span / size - span / 2);
                 int tone = Math.max(0, Math.min(155, 25 + (c.ground() - 63) / 2));
                 int rgb = c.water() > c.ground() ? c.river() ? 0x39c7ee : 0x3e82c9
-                        : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4
+                        : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4 : c.boulder() > 0 ? 0x777c71
                         : c.biome() == TerrainModel.Biome.PLATEAU ? (75 + tone) << 16 | (68 + tone) << 8 | (38 + tone)
                         : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
                 image.setRGB(dx, dz, rgb);
@@ -232,7 +269,11 @@ final class TectonicWorldAtlas {
         String name = "blocks-" + id + ".png";
         if (!ImageIO.write(image, "png", dir.resolve(name).toFile())) throw new IOException("No PNG writer");
         html.append("<h2>").append(label).append("</h2><p>图心 X=").append(topology.center(x))
-                .append(", Z=").append(topology.center(z)).append(" · 图宽 ").append(span).append(" 格</p><img src=\"").append(name)
+                .append(", Z=").append(topology.center(z)).append(" · 图宽 ").append(span).append(" 格</p>");
+        var center = columns.sample(x, z);
+        int landing = Math.max(center.ground(), center.water()) + 2;
+        html.append("<p><code>/tp @s ").append(topology.center(x)).append(' ').append(landing)
+                .append(' ').append(topology.center(z)).append("</code></p><img src=\"").append(name)
                 .append("\" alt=\"").append(label).append("\">");
     }
 

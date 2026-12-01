@@ -12,7 +12,17 @@ final class TectonicDetails {
     private final TerrainModel climate;
     private final long seed;
 
-    record Features(Pond pond) {}
+    record Features(Pond pond, Boulder boulder) {}
+
+    record Boulder(int x, int z, int radiusX, int radiusZ, int height, double shear) {
+        int relief(int px, int pz) {
+            int dx = px - x, dz = pz - z;
+            if (Math.abs(dx) > radiusX + radiusZ || Math.abs(dz) > radiusZ) return 0;
+            double u = (dx + shear * dz) / radiusX, v = dz / (double) radiusZ;
+            double footprint = Math.max(Math.abs(u), Math.max(Math.abs(v), (Math.abs(u) + 0.85 * Math.abs(v)) / 1.43));
+            return Math.max(0, (int) Math.round(height * (1 - footprint * footprint)));
+        }
+    }
 
     record Pond(int x, int z, int radius, int water) {
         int depth(int px, int pz) {
@@ -61,7 +71,28 @@ final class TectonicDetails {
                 pond = new Pond(x, z, radius, rim - 1);
             }
         }
-        return new Features(pond);
+        return new Features(pond, boulder(x0, z0));
+    }
+
+    private Boulder boulder(int x0, int z0) {
+        var random = random(x0 ^ 0x13579, z0);
+        if (random.nextInt(3) == 0) return null;
+        int x = x0 + random.nextInt(32, LOCAL - 32), z = z0 + random.nextInt(32, LOCAL - 32);
+        double base = map.continuousGround(x, z);
+        if (base < TectonicMountains.HILL_START + 2 || base > TectonicMountains.MOUNTAIN_START - 1) return null;
+        var boulder = new Boulder(x, z, random.nextInt(3, 8), random.nextInt(2, 6),
+                random.nextInt(2, 6), random.nextDouble(-0.5, 0.5));
+        for (int dz = -boulder.radiusZ; dz <= boulder.radiusZ; dz++) {
+            for (int dx = -boulder.radiusX - boulder.radiusZ; dx <= boulder.radiusX + boulder.radiusZ; dx++) {
+                if (boulder.relief(x + dx, z + dz) == 0) continue;
+                int px = x + dx, pz = z + dz;
+                var sample = map.sample(px, pz);
+                if (sample.buffer() < 0.98 || sample.bank() || sample.water() >= sample.ground()
+                        || Math.abs(sample.ground() - base) > 5 || map.riftWeight(px, pz) > 0
+                        || map.continuousGround(px, pz) > TectonicMountains.MOUNTAIN_START) return null;
+            }
+        }
+        return boulder;
     }
 
     private SplittableRandom random(int x, int z) {

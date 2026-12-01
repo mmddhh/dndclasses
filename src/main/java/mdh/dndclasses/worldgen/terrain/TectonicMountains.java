@@ -78,17 +78,30 @@ final class TectonicMountains {
 
     double uplandRelief(int x, int z, double base) {
         if (base >= PLATEAU_START) {
-            double blend = fade((base - PLATEAU_START) / 5) * fade((MOUNTAIN_START - base) / 5);
-            // Compress the broad top and let shallow swales cross it.
-            double ripple = 5 * noise(x, z, 560) + 2 * noise(x, z, 280);
-            return blend * (ripple - 0.45 * (base - 155));
+            double intoPlateau = (base - PLATEAU_START) / 10;
+            double blend = fade(1 - Math.abs(intoPlateau * 2 - 1));
+            double ripple = 3 * noise(x, z, 560) + 1.5 * noise(x, z, 280);
+            return blend * ripple + shelf(base) - base;
         }
         double blend = fade(Math.min(1, (base - HILL_START) / 12))
-                * fade(Math.min(1, (PLATEAU_START - base) / 12));
+                * fade(Math.min(1, (PLATEAU_START - base) / 16));
         // Long grass-covered shoulders and gentler intervening valleys.
         int along = Math.floorMod(x + z, WorldTopology.DEFAULT_SIDE);
         int across = Math.floorMod(z - x, WorldTopology.DEFAULT_SIDE);
-        return blend * (22 * noise(along, across, 280, 140) + 6 * noise(x, z, 112));
+        double hillside = blend * (22 * noise(along, across, 280, 140) + 6 * noise(x, z, 112));
+        return hillside + shelf(base) - base;
+    }
+
+    private static double shelf(double base) {
+        double foot = PLATEAU_START - 20;
+        if (base <= foot) return base;
+        if (base >= PLATEAU_START) {
+            double t = (base - PLATEAU_START) / (MOUNTAIN_START - PLATEAU_START);
+            return PLATEAU_START + 3 + t * (1.5 + 5.5 * t);
+        }
+        double t = (base - foot) / (PLATEAU_START - foot);
+        // The upper hillside meets the plateau with the same shallow slope.
+        return base + t * t * (26 - 23 * t);
     }
 
     // Shear the Cartesian noise lattice to create longer faces and narrow rock grooves.

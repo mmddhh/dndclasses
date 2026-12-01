@@ -27,7 +27,7 @@ public final class TectonicSnapshot {
     private final byte[] incoming;
     private final short[] fill;
     private final byte[] faults;
-    private final boolean[] faultIndex;
+    private final TectonicFaultLines faultLines;
     static final int RIFT_FLOOR = -36;
     private final boolean[] shoreIndex;
     private static final int BANK_WIDTH = 4;
@@ -57,17 +57,12 @@ public final class TectonicSnapshot {
         this.surface = surface;
         this.faults = faults;
         int side = topology.gridSize();
-        faultIndex = new boolean[height.length];
+        faultLines = new TectonicFaultLines(faults, side);
         riverIndex = new int[height.length];
         incoming = new byte[height.length];
         fill = water.clone();
         shoreIndex = new boolean[height.length];
         for (int i = 0; i < direction.length; i++) {
-            if (faults[i] != 0) {
-                for (int z = -1; z <= 1; z++) {
-                    for (int x = -1; x <= 1; x++) faultIndex[neighbor(side, i, x, z)] = true;
-                }
-            }
             int d = direction[i];
             if (d < 0) continue;
             int j = neighbor(side, i, DX[d], DZ[d]);
@@ -281,29 +276,7 @@ public final class TectonicSnapshot {
         return new TectonicSnapshot(topology, height, water, direction, width, surface, faults);
     }
 
-    double riftWeight(int x, int z) {
-        int side = topology.gridSize(), i = (z >> 5) * side + (x >> 5);
-        if (!faultIndex[i]) return 0;
-        int rx = x & 31, rz = z & 31;
-        double closest = 18 * 18;
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                int flags = faults[neighbor(side, i, dx, dz)];
-                if (flags == 0) continue;
-                int u = rx - dx * 32, v = rz - dz * 32;
-                if ((flags & 1) != 0) closest = Math.min(closest, distanceToFace(u, v));
-                if ((flags & 2) != 0) closest = Math.min(closest, distanceToFace(v, u));
-            }
-        }
-        if (closest >= 18 * 18) return 0;
-        double t = clamp((18 - Math.sqrt(closest)) / 15);
-        return t * t * (3 - 2 * t);
-    }
-
-    private static int distanceToFace(int across, int along) {
-        int u = across - 32, v = along - Math.max(0, Math.min(32, along));
-        return u * u + v * v;
-    }
+    double riftWeight(int x, int z) { return faultLines.weight(x, z); }
 
     private static short level(double relative) {
         return (short) Math.max(-60, Math.min(440, SEA + Math.round(relative)));
@@ -417,15 +390,22 @@ public final class TectonicSnapshot {
             double wa = surface[a] == 2 ? w0 : 0, wb = surface[b] == 2 ? w1 : 0;
             double wc = surface[c] == 2 ? w2 : 0, wd = surface[d] == 2 ? w3 : 0;
             double total = wa + wb + wc + wd;
-            if (total > 0.48) {
+            if (total > 0) {
                 int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
                 int stage = fill[dominant];
-                if (ground < stage) {
+                double margin = total - 0.48;
+                if (margin > 0) {
                     kind = 70 + stage;
-                    // Near the outline, limit the incision to a continuous shallow shelf.
-                    // Use the same contour for water membership and bottom height.
-                    int shelf = stage - 1 - (int) Math.floor((total - 0.48) * 12);
-                    ground = Math.max(ground, shelf);
+                    // One signed contour defines both the waterline and a monotone shelf.
+                    // Do not let the underlying relief punch holes or ridges into the shelf.
+                    double depth = 1 + margin * 12;
+                    double deep = clamp((total - 0.76) / 0.24);
+                    ground = Math.max(-63, (int) Math.round(stage - lerp(depth,
+                            Math.max(depth, stage - ground), deep * deep)));
+                } else if (total >= 0.20) {
+                    double dry = clamp(-margin / 0.28);
+                    double blend = dry * dry * (3 - 2 * dry);
+                    ground = (int) Math.round(lerp(stage, Math.max(stage, ground), blend));
                 }
             }
         }

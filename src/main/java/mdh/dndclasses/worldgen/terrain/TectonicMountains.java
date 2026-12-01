@@ -70,6 +70,22 @@ final class TectonicMountains {
         double flank = Math.min(apron, Math.max(0, waist) * crestHeight
                 + Math.min(14, apron) * Math.max(0, 1 - waist));
         double relief = Math.max(0, Math.min(apron, Math.max(flank, roof)));
+        if (fromCrest < 24 && relief > 5) {
+            // The coarse field can have flat pairs of cells. Find its transverse ridge
+            // locally and rasterize the apex to the nearest single column in that section.
+            double east = field(distance, x + 24, z), west = field(distance, x - 24, z);
+            double north = field(distance, x, z - 24), south = field(distance, x, z + 24);
+            double center = d * 10;
+            double alongX = 2 * center - east - west, alongZ = 2 * center - north - south;
+            double curvature = Math.max(alongX, alongZ);
+            if (curvature > 0.1) {
+                double offset = 12 * (alongX >= alongZ ? east - west : south - north) / curvature;
+                double transverse = Math.abs(Math.round(offset));
+                double weight = 1 - fade(fromCrest / 24);
+                double pointed = crestHeight - FACE * transverse;
+                relief = mix(relief, Math.max(0, Math.min(apron, pointed)), weight);
+            }
+        }
         double texture = Math.min(1, Math.max(0, (fromCrest - 8) / 22)) * Math.min(1, apron / 20);
         return (int) Math.round(base + relief + texture * (4 * noise(x, z, 56) + 2 * noise(x, z, 14)));
     }

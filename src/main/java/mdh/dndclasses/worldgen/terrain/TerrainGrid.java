@@ -328,6 +328,7 @@ public record TerrainGrid(WorldTopology topology, long seed, short[] height, byt
             case SWAMP -> new Color(75, 105, 70);
             case DESERT -> new Color(205, 175, 110);
             case HILLS -> new Color(115, 130, 85);
+            case PLATEAU -> new Color(157, 143, 93);
             case MOUNTAINS -> new Color(145, 145, 140);
         };
     }

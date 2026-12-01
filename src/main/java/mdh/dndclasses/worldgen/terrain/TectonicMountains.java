@@ -2,7 +2,11 @@ package mdh.dndclasses.worldgen.terrain;
 
 /** Mountains follow the white contour in the atlas. Distance inward supplies the ridge relief. */
 final class TectonicMountains {
-    static final int WHITE = 110;
+    static final int HILL_START = 100;
+    static final int PLATEAU_START = 150;
+    static final int MOUNTAIN_START = 160;
+    static final int WHITE = MOUNTAIN_START - TectonicSnapshot.SEA;
+    static final double MAX_RELIEF = 300 - MOUNTAIN_START;
     static final double FACE = Math.tan(Math.toRadians(50));
     private final int side;
     private final short[] distance, support;
@@ -14,7 +18,7 @@ final class TectonicMountains {
         side = map.gridSide();
         distance = new short[side * side];
         for (int i = 0; i < distance.length; i++) {
-            if (!map.oceanCell(i) && !map.lakeCell(i) && map.elevation(i) >= WHITE) distance[i] = 30000;
+            if (!map.oceanCell(i) && !map.lakeCell(i) && map.elevation(i) > WHITE) distance[i] = 30000;
         }
         // Periodic chamfer distance: axial and diagonal steps cost 10 and 14.
         for (int repeat = 0; repeat < 2; repeat++) {
@@ -62,7 +66,7 @@ final class TectonicMountains {
             inward = mix(contourRun, inward, fade(mask / 2));
         }
         double halfWidth = Math.max(0, width - 0.5) * 32;
-        double crestHeight = 126 * Math.tanh(FACE * halfWidth / 126);
+        double crestHeight = MAX_RELIEF * Math.tanh(FACE * halfWidth / MAX_RELIEF);
         double apron = FACE * inward;
         double waist = halfWidth > 0 ? inward / halfWidth : 0;
         var ridge = ridges.profile(x, z);
@@ -70,6 +74,21 @@ final class TectonicMountains {
         double relief = Math.min(apron, Math.max(flank, ridge.relief()));
         double texture = Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)) * Math.min(1, apron / 20);
         return (int) Math.round(base + relief + texture * rockTexture(x, z));
+    }
+
+    double uplandRelief(int x, int z, double base) {
+        if (base >= PLATEAU_START) {
+            double blend = fade((base - PLATEAU_START) / 5) * fade((MOUNTAIN_START - base) / 5);
+            // Compress the broad top and let shallow swales cross it.
+            double ripple = 5 * noise(x, z, 560) + 2 * noise(x, z, 280);
+            return blend * (ripple - 0.45 * (base - 155));
+        }
+        double blend = fade(Math.min(1, (base - HILL_START) / 12))
+                * fade(Math.min(1, (PLATEAU_START - base) / 12));
+        // Long grass-covered shoulders and gentler intervening valleys.
+        int along = Math.floorMod(x + z, WorldTopology.DEFAULT_SIDE);
+        int across = Math.floorMod(z - x, WorldTopology.DEFAULT_SIDE);
+        return blend * (22 * noise(along, across, 280, 140) + 6 * noise(x, z, 112));
     }
 
     // Shear the Cartesian noise lattice to create longer faces and narrow rock grooves.
@@ -99,9 +118,14 @@ final class TectonicMountains {
 
     // Gradient Perlin on a Cartesian lattice; the world period is an integer number of cells.
     private double noise(int x, int z, int spacing) {
-        int a = x / spacing, b = z / spacing, period = WorldTopology.DEFAULT_SIDE / spacing;
-        double u = (x % spacing) / (double) spacing, v = (z % spacing) / (double) spacing;
-        int east = (a + 1) % period, south = (b + 1) % period;
+        return noise(x, z, spacing, spacing);
+    }
+
+    private double noise(int x, int z, int spacingX, int spacingZ) {
+        int a = x / spacingX, b = z / spacingZ;
+        double u = (x % spacingX) / (double) spacingX, v = (z % spacingZ) / (double) spacingZ;
+        int east = (a + 1) % (WorldTopology.DEFAULT_SIDE / spacingX);
+        int south = (b + 1) % (WorldTopology.DEFAULT_SIDE / spacingZ);
         return mix(mix(dot(a, b, u, v), dot(east, b, u - 1, v), fade(u)),
                 mix(dot(a, south, u, v - 1), dot(east, south, u - 1, v - 1), fade(u)), fade(v));
     }

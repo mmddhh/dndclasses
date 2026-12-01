@@ -28,6 +28,7 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     private static volatile Map<TerrainModel.Biome, Holder<Biome>> holders = Map.of();
     private static volatile Holder<Biome> fallback;
+    private static volatile Holder<Biome> uplandMeadow;
 
     private volatile TerrainColumns columns;
     private final Optional<String> snapshot;
@@ -77,9 +78,11 @@ public final class TerrainBiomeSource extends BiomeSource {
         map.put(TerrainModel.Biome.SWAMP, holder(registry, "swamp"));
         map.put(TerrainModel.Biome.DESERT, holder(registry, "desert"));
         map.put(TerrainModel.Biome.HILLS, holder(registry, "windswept_hills"));
+        map.put(TerrainModel.Biome.PLATEAU, map.get(TerrainModel.Biome.HILLS));
         map.put(TerrainModel.Biome.MOUNTAINS, holder(registry, "jagged_peaks"));
         holders = Map.copyOf(map);
         fallback = holder(registry, "plains");
+        uplandMeadow = holder(registry, "meadow");
     }
 
     private static Holder<Biome> holder(Registry<Biome> registry, String path) {
@@ -94,7 +97,8 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     @Override
     protected Stream<Holder<Biome>> collectPossibleBiomes() {
-        return holders.values().stream();
+        var installed = holders.values().stream().distinct();
+        return usesSnapshot() && uplandMeadow != null ? Stream.concat(installed, Stream.of(uplandMeadow)) : installed;
     }
 
     @Override
@@ -103,6 +107,7 @@ public final class TerrainBiomeSource extends BiomeSource {
         int x = quartX << 2;
         int z = quartZ << 2;
         TerrainColumns.Column column = columns.sample(x, z);
+        if (usesSnapshot() && column.biome() == TerrainModel.Biome.HILLS && uplandMeadow != null) return uplandMeadow;
         Holder<Biome> holder = holders.get(column.river() ? TerrainModel.Biome.RIVER : column.biome());
         return holder != null ? holder : fallback;
     }

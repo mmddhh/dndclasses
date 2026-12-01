@@ -1329,7 +1329,9 @@ public final class TectonicPrototype {
                   const fineOnly = %s;
                   const finalOnly = %s;
                   const layers = {
-                    terrain: ['', '蓝色为海洋，绿色为低地，棕灰色为高地，白色为高山。'],
+                    terrain: ['', finalOnly
+                      ? '蓝色为海洋，深绿为低地，浅绿为丘陵，棕黄为高原，白色为高山。'
+                      : '蓝色为海洋，绿色为低地，棕灰色为高地，白色为高山。'],
                     plates: ['-plates', '每种颜色代表一个板块编号。'],
                     thickness: ['-thickness', '越亮的地方陆壳越厚。'],
                     rift: ['-rift', '红色表示累计拉伸，蓝色表示新生洋壳。'],

@@ -256,7 +256,7 @@ public final class TerrainModel {
             case TAIGA -> 0.02D;
             case SWAMP -> -0.05D;
             case BEACH -> -0.05D;
-            case HILLS -> 0.00D;
+            case HILLS, PLATEAU -> 0.00D;
             case TUNDRA -> -0.15D;
             case MOUNTAINS -> -0.18D;
             case DESERT -> -0.25D;
@@ -286,7 +286,8 @@ public final class TerrainModel {
         DESERT,
         HILLS,
         MOUNTAINS,
-        RIVER
+        RIVER,
+        PLATEAU
     }
 
     /**

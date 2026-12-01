@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v13-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v14-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -101,7 +101,7 @@ final class TectonicWorldAtlas {
         }
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
         TectonicDetails.Pond pond = null;
-        int ridge = -1;
+        int ridge = -1, hills = -1, plateau = -1;
         for (int z = 128; z < WorldTopology.DEFAULT_SIDE && pond == null; z += 256) {
             for (int x = 128; x < WorldTopology.DEFAULT_SIDE && pond == null; x += 256) {
                 var features = columns.tectonicDetails(x, z);
@@ -112,10 +112,25 @@ final class TectonicWorldAtlas {
         if (pond != null) blockSample(dir, html, columns, "pond", "湿地水洼", pond.x(), pond.z());
         int crest = 0;
         for (int i = 0; i < side * side; i++) {
-            if (map.elevation(i) < TectonicMountains.WHITE || map.oceanCell(i) || map.lakeCell(i)) continue;
+            double base = map.elevation(i) + TectonicSnapshot.SEA;
+            if (map.oceanCell(i) || map.lakeCell(i)) continue;
+            if (base <= TectonicMountains.MOUNTAIN_START) {
+                boolean hillCandidate = hills < 0 && base >= 120 && base < 135;
+                boolean plateauCandidate = plateau < 0 && base >= 154 && base < 157;
+                if (hillCandidate || plateauCandidate) {
+                    var c = columns.sample(i % side * 32 + 16, i / side * 32 + 16);
+                    if (!c.bank() && c.water() < c.ground() && c.groundTemperature() > 2) {
+                        if (hillCandidate && c.biome() == TerrainModel.Biome.HILLS) hills = i;
+                        if (plateauCandidate && c.biome() == TerrainModel.Biome.PLATEAU) plateau = i;
+                    }
+                }
+                continue;
+            }
             int y = columns.sample(i % side * 32 + 16, i / side * 32 + 16).ground();
             if (y > crest) { crest = y; ridge = i; }
         }
+        if (hills >= 0) uplandSample(dir, html, columns, "hills", "丘陵草甸", hills, side);
+        if (plateau >= 0) uplandSample(dir, html, columns, "plateau", "开阔高原", plateau, side);
         if (ridge >= 0) {
             int x = ridge % side * 32 + 16, z = ridge / side * 32 + 16;
             blockSample(dir, html, columns, "ridge", "高山山脊", x, z);
@@ -153,6 +168,13 @@ final class TectonicWorldAtlas {
             break;
         }
         Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
+    }
+
+    private static void uplandSample(Path dir, StringBuilder html, TerrainColumns columns,
+                                     String id, String name, int cell, int side) throws IOException {
+        int x = cell % side * 32 + 16, z = cell / side * 32 + 16;
+        blockSample(dir, html, columns, id, name, x, z, 448);
+        profile(html, columns, x, z, 1, 0, 224, name + "东西截面");
     }
 
     private static void profile(StringBuilder html, TerrainColumns columns, int x, int z,
@@ -202,6 +224,7 @@ final class TectonicWorldAtlas {
                 int tone = Math.max(0, Math.min(155, 25 + (c.ground() - 63) / 2));
                 int rgb = c.water() > c.ground() ? c.river() ? 0x39c7ee : 0x3e82c9
                         : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4
+                        : c.biome() == TerrainModel.Biome.PLATEAU ? (75 + tone) << 16 | (68 + tone) << 8 | (38 + tone)
                         : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
                 image.setRGB(dx, dz, rgb);
             }
@@ -270,7 +293,15 @@ final class TectonicWorldAtlas {
         float elevation = map.elevation(i);
         if (map.oceanCell(i)) return (28 << 16) | ((int) (104 + Math.max(-65, Math.min(0, elevation))) << 8) | 152;
         if (drainage && map.lakeCell(i)) return 0x458be9;
-        float rock = Math.max(0, Math.min(1, elevation / TectonicMountains.WHITE));
-        return ((int) (72 + 155 * rock) << 16) | ((int) (119 + 109 * rock) << 8) | (int) (79 + 155 * rock);
+        double base = elevation + TectonicSnapshot.SEA;
+        if (base > TectonicMountains.MOUNTAIN_START) return tint(0xe3e4ea, (base - 160) / 4, 12);
+        if (base >= TectonicMountains.PLATEAU_START) return tint(0xa59761, (base - 150) / 2, 5);
+        if (base >= TectonicMountains.HILL_START) return tint(0x7c9b58, (base - 100) / 4, 12);
+        return tint(0x48774f, (base - TectonicSnapshot.SEA) / 4, 9);
+    }
+
+    private static int tint(int rgb, double height, int cap) {
+        int light = (int) Math.max(0, Math.min(cap, height));
+        return rgb + light * 0x010101;
     }
 }

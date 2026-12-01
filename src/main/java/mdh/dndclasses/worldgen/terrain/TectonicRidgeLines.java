@@ -161,7 +161,8 @@ final class TectonicRidgeLines {
     }
 
     private static double height(short radius) {
-        return 126 * Math.tanh(TectonicMountains.FACE * Math.max(0, radius * 3.2 - 16) / 126);
+        return TectonicMountains.MAX_RELIEF * Math.tanh(
+                TectonicMountains.FACE * Math.max(0, radius * 3.2 - 16) / TectonicMountains.MAX_RELIEF);
     }
 
     private void add(Segment s) {

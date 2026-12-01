@@ -10,6 +10,7 @@ import java.util.Set;
 /** Traces divergent fault edges into angular cuts with independently shaped walls. */
 final class TectonicFaultLines {
     private static final int CELL = 32;
+    private static final int JOINT_SPACING = 128;
     private final Map<Integer, List<Triangle>> buckets = new HashMap<>();
     private final int side, period;
     private record Point(double x, double z) {
@@ -129,7 +130,7 @@ final class TectonicFaultLines {
         for (int i = 1; i < n; i++) stations[i] = stations[i - 1] + guide[i].distance(guide[i - 1]);
         double total = stations[n - 1];
         if (total < 88) return;
-        int pieces = Math.max(closed ? 4 : 2, (int) Math.ceil(total / 96));
+        int pieces = Math.max(closed ? 4 : 2, (int) Math.ceil(total / JOINT_SPACING));
         Point[] center = new Point[pieces + 1];
         center[0] = guide[0];
         center[pieces] = guide[n - 1];
@@ -141,7 +142,7 @@ final class TectonicFaultLines {
             double t = (at - stations[edge - 1]) / (stations[edge] - stations[edge - 1]);
             Point before = guide[Math.max(0, edge - 2)], after = guide[Math.min(n - 1, edge + 1)];
             double run = before.distance(after);
-            double turn = Math.copySign(Math.min(40, total / pieces * (0.26 + 0.13 * joint(salt + i * 7))),
+            double turn = Math.copySign(Math.min(36, total / pieces * (0.22 + 0.11 * joint(salt + i * 7))),
                     ((i + salt) & 1) == 0 ? 1 : -1);
             Point point = new Point(mix(a.x, b.x, t), mix(a.z, b.z, t));
             center[i] = run < 1 ? point : point.offset((before.z - after.z) * turn / run, (after.x - before.x) * turn / run);
@@ -195,8 +196,8 @@ final class TectonicFaultLines {
         double divisor = Math.max(0.85, 1 + ax * bx + az * bz);
         double nx = (ax + bx) / divisor, nz = (az + bz) / divisor;
         double limit = 0.26 * Math.min(incoming, outgoing);
-        double left = Math.min(17 + 7 * joint(salt), limit);
-        double right = Math.min(17 + 7 * joint(salt + 151), limit);
+        double left = Math.min(9 + 3 * joint(salt), limit);
+        double right = Math.min(9 + 3 * joint(salt + 151), limit);
         return new Cut(p, p.offset(nx * left, nz * left), p.offset(-nx * right, -nz * right), tip);
     }
 
@@ -205,7 +206,7 @@ final class TectonicFaultLines {
         // has separate widths on the two sides, while the floor runs through each joint.
         double phase = 0.30 + 0.17 * joint((int) (edgeA.x + 71 * edgeA.z + edgeB.x));
         Point center = new Point(mix(a.center.x, b.center.x, phase), mix(a.center.z, b.center.z, phase));
-        double spread = 0.62 + 0.50 * (1 + joint((int) (edgeB.x - 53 * edgeB.z)));
+        double spread = 1 + 0.28 * joint((int) (edgeB.x - 53 * edgeB.z));
         Point edge = center.offset((mix(edgeA.x, edgeB.x, phase) - center.x) * spread,
                 (mix(edgeA.z, edgeB.z, phase) - center.z) * spread);
         Cut middle = new Cut(center, edge, edge, mix(a.tip, b.tip, phase));
@@ -245,7 +246,8 @@ final class TectonicFaultLines {
             if (a < -1e-9 || b < -1e-9 || c < -1e-9) continue;
             double edge = a * s.edgeA + b * s.edgeB + c * s.edgeC;
             double tip = a * s.tipA + b * s.tipB + c * s.tipC;
-            double flank = Math.min(1, Math.max(0, (1 - edge) / 0.87));
+            // Keep a narrow but rasterizable deep floor when the center cuts diagonally.
+            double flank = Math.min(1, Math.max(0, (1 - edge) / 0.82));
             double depth = tip * flank * (1.65 - 0.65 * flank);
             best = Math.max(best, Math.min(1, depth));
         }

@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v10-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v11-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -122,6 +122,24 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, 1, 0, 320, "东西截面");
             profile(html, columns, x, z, 0, 1, 320, "南北截面");
         }
+        int basin = -1, basinY = 99;
+        for (int i = 0; i < side * side; i++) {
+            int stage = map.alpineLakeLevel(i);
+            if (stage <= basinY) continue;
+            int x = i % side * 32 + 16, z = i / side * 32 + 16;
+            if (columns.sample(x, z).water() != stage) continue;
+            basinY = stage;
+            basin = i;
+        }
+        if (basin >= 0) blockSample(dir, html, columns, "basin", "既有高山湖盆",
+                basin % side * 32 + 16, basin / side * 32 + 16);
+        else html.append("<p>此快照未找到符合高山湖条件的既有湖盆。</p>");
+        var view = map.faultView();
+        if (view != null) {
+            int span = Math.max(224, view.size());
+            blockSample(dir, html, columns, "fault-chain", "最长裂谷全段（含近水保护区）",
+                    view.x(), view.z(), span);
+        }
         for (int i = 0; i < side * side; i++) {
             int flags = map.faults(i);
             if (flags == 0) continue;
@@ -170,22 +188,28 @@ final class TectonicWorldAtlas {
 
     private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,
                                     String id, String label, int x, int z) throws IOException {
-        int size = 224;
+        blockSample(dir, html, columns, id, label, x, z, 224);
+    }
+
+    private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,
+                                    String id, String label, int x, int z, int span) throws IOException {
+        int size = Math.min(512, span);
         var image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
         var topology = WorldTopology.standard();
         for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
-                var c = columns.sample(x + dx - size / 2, z + dz - size / 2);
+                var c = columns.sample(x + dx * span / size - span / 2, z + dz * span / size - span / 2);
                 int tone = Math.max(0, Math.min(155, 25 + (c.ground() - 63) / 2));
                 int rgb = c.water() > c.ground() ? c.river() ? 0x39c7ee : 0x3e82c9
-                        : c.bank() ? 0xcbbc8e : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
+                        : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4
+                        : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
                 image.setRGB(dx, dz, rgb);
             }
         }
         String name = "blocks-" + id + ".png";
         if (!ImageIO.write(image, "png", dir.resolve(name).toFile())) throw new IOException("No PNG writer");
         html.append("<h2>").append(label).append("</h2><p>图心 X=").append(topology.center(x))
-                .append(", Z=").append(topology.center(z)).append("</p><img src=\"").append(name)
+                .append(", Z=").append(topology.center(z)).append(" · 图宽 ").append(span).append(" 格</p><img src=\"").append(name)
                 .append("\" alt=\"").append(label).append("\">");
     }
 

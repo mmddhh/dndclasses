@@ -64,6 +64,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     private static final BlockState GRAVEL = Blocks.GRAVEL.defaultBlockState();
     private static final BlockState SNOW = Blocks.SNOW_BLOCK.defaultBlockState();
     private static final BlockState ICE = Blocks.ICE.defaultBlockState();
+    private static final BlockState PACKED_ICE = Blocks.PACKED_ICE.defaultBlockState();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final BlockState FOUNDATION = Blocks.COBBLESTONE.defaultBlockState();
 
@@ -303,6 +304,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private static BlockState groundState(TerrainColumns.Column column, int x, int z) {
+        if (column.alpineIce()) return PACKED_ICE;
         if (column.bank()) {
             // Broad patches of each material, with gravel favored in cold water and uplands.
             return column.groundTemperature() + snowJitter(x * 3, z * 3) * 12 > 12 ? SAND : GRAVEL;

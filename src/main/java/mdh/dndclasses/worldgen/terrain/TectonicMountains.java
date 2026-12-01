@@ -3,10 +3,11 @@ package mdh.dndclasses.worldgen.terrain;
 /** Mountains follow the white contour in the atlas. Distance inward supplies the ridge relief. */
 final class TectonicMountains {
     static final int WHITE = 110;
-    private static final double FACE = Math.tan(Math.toRadians(50));
+    static final double FACE = Math.tan(Math.toRadians(50));
     private final int side;
     private final short[] distance, support;
     private final long seed;
+    private final TectonicRidgeLines ridges;
 
     TectonicMountains(TectonicSnapshot map, long seed) {
         this.seed = seed;
@@ -25,6 +26,7 @@ final class TectonicMountains {
             sweep(support, 1, true);
             sweep(support, -1, true);
         }
+        ridges = new TectonicRidgeLines(distance, side);
     }
 
     private void sweep(short[] field, int step, boolean spread) {
@@ -61,33 +63,29 @@ final class TectonicMountains {
         }
         double halfWidth = Math.max(0, width - 0.5) * 32;
         double crestHeight = 126 * Math.tanh(FACE * halfWidth / 126);
-        double fromCrest = Math.max(0, width - d) * 32 / 0.6;
-        // Two flanks meet at a crest. No saturating height curve across the summit.
-        double roof = crestHeight - FACE * fromCrest;
         double apron = FACE * inward;
         double waist = halfWidth > 0 ? inward / halfWidth : 0;
-        // A broad belt needs a lower middle slope to fit within the available height.
-        double flank = Math.min(apron, Math.max(0, waist) * crestHeight
-                + Math.min(14, apron) * Math.max(0, 1 - waist));
-        double relief = Math.max(0, Math.min(apron, Math.max(flank, roof)));
-        if (fromCrest < 24 && relief > 5) {
-            // The coarse field can have flat pairs of cells. Find its transverse ridge
-            // locally and rasterize the apex to the nearest single column in that section.
-            double east = field(distance, x + 24, z), west = field(distance, x - 24, z);
-            double north = field(distance, x, z - 24), south = field(distance, x, z + 24);
-            double center = d * 10;
-            double alongX = 2 * center - east - west, alongZ = 2 * center - north - south;
-            double curvature = Math.max(alongX, alongZ);
-            if (curvature > 0.1) {
-                double offset = 12 * (alongX >= alongZ ? east - west : south - north) / curvature;
-                double transverse = Math.abs(Math.round(offset));
-                double weight = 1 - fade(fromCrest / 24);
-                double pointed = crestHeight - FACE * transverse;
-                relief = mix(relief, Math.max(0, Math.min(apron, pointed)), weight);
-            }
-        }
-        double texture = Math.min(1, Math.max(0, (fromCrest - 8) / 22)) * Math.min(1, apron / 20);
-        return (int) Math.round(base + relief + texture * (4 * noise(x, z, 56) + 2 * noise(x, z, 14)));
+        var ridge = ridges.profile(x, z);
+        double flank = Math.min(apron, Math.max(0, waist) * crestHeight * 0.40);
+        double relief = Math.min(apron, Math.max(flank, ridge.relief()));
+        double texture = Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)) * Math.min(1, apron / 20);
+        return (int) Math.round(base + relief + texture * rockTexture(x, z));
+    }
+
+    // Shear the Cartesian noise lattice to create longer faces and narrow rock grooves.
+    private double rockTexture(int x, int z) {
+        int period = WorldTopology.DEFAULT_SIDE;
+        int a = Math.floorMod(x + z, period), b = Math.floorMod(z - x, period);
+        return 5 * noise(a, b, 56) + 2 * noise(Math.floorMod(a * 3, period), b, 28);
+    }
+
+    boolean snowGully(int x, int z) {
+        return rockTexture(x, z) < -0.5;
+    }
+
+    int basinDetail(int x, int z, double wall) {
+        // Break up enclosing walls, leave their lowest outlet and shoreline alone.
+        return (int) Math.round(wall * (7 + rockTexture(x, z) * 1.4));
     }
 
     private double field(short[] f, int x, int z) {

@@ -278,6 +278,25 @@ public final class TectonicSnapshot {
 
     double riftWeight(int x, int z) { return faultLines.weight(x, z); }
 
+    TectonicFaultLines.View faultView() { return faultLines.view(); }
+
+    int alpineLakeLevel(int cell) {
+        return surface[cell] == 2 && fill[cell] >= 100 ? fill[cell] : DRY;
+    }
+
+    double alpineBasinWall(int x, int z, int ground) {
+        int side = topology.gridSize(), cell = (z >> 5) * side + (x >> 5);
+        if (!shoreIndex[cell]) return 0;
+        double weight = 0;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            int stage = alpineLakeLevel(neighbor(side, cell, dx, dz));
+            if (stage == DRY || ground <= stage + 8) continue;
+            double r = Math.max(Math.abs((x & 31) - 16 - 32 * dx), Math.abs((z & 31) - 16 - 32 * dz));
+            weight = Math.max(weight, clamp((48 - r) / 16) * clamp((ground - stage - 8) / 26.0));
+        }
+        return weight;
+    }
+
     private static short level(double relative) {
         return (short) Math.max(-60, Math.min(440, SEA + Math.round(relative)));
     }

@@ -2,6 +2,7 @@ package mdh.dndclasses.worldgen.terrain;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -15,7 +16,8 @@ final class TectonicRidgeLines {
     private final WorldTopology topology;
 
     record Profile(double relief, double distance) {}
-    private record Segment(int x, int z, int dx, int dz, double a, double b) {}
+    private record Point(double x, double z, double height) {}
+    private record Segment(double x, double z, double dx, double dz, double a, double b, double inverseLengthSquared) {}
 
     TectonicRidgeLines(short[] distance, int side) {
         this.side = side;
@@ -52,15 +54,110 @@ final class TectonicRidgeLines {
                 count = live;
             }
         } while (changed);
+        var graph = new HashMap<Integer, List<Integer>>();
         for (int at = 0; at < count; at++) {
-            int i = cells[at], x = (i % side) * 32 + 16, z = (i / side) * 32 + 16;
+            int i = cells[at];
             for (int d = 2; d <= 5; d++) {
                 int j = neighbor(i, d);
-                if (!line[j]) continue;
+                if (!line[j] || j == i) continue;
+                // Drop the diagonal when both cells already share an orthogonal route.
                 if ((d & 1) != 0 && (line[neighbor(i, d - 1)] || line[neighbor(i, d + 1)])) continue;
-                add(new Segment(x, z, X[d] * 32, Z[d] * 32, height(distance[i]), height(distance[j])));
+                graph.computeIfAbsent(i, ignored -> new ArrayList<>(3)).add(j);
+                graph.computeIfAbsent(j, ignored -> new ArrayList<>(3)).add(i);
             }
         }
+        var used = new HashSet<Long>();
+        for (boolean loops : new boolean[]{false, true}) {
+            for (int at = 0; at < count; at++) {
+                int start = cells[at];
+                var adjacent = graph.get(start);
+                if (adjacent == null || (!loops && adjacent.size() == 2)) continue;
+                for (int next : adjacent) {
+                    int prev = start, here = next;
+                    if (!used.add(edgeId(prev, here))) continue;
+                    var path = new ArrayList<Integer>();
+                    path.add(start);
+                    while (true) {
+                        path.add(here);
+                        var links = graph.get(here);
+                        if (links.size() != 2) break;
+                        int onward = links.get(0) == prev ? links.get(1) : links.get(0);
+                        if (!used.add(edgeId(here, onward))) break;
+                        prev = here;
+                        here = onward;
+                    }
+                    trace(path, distance, loops && here == start);
+                }
+            }
+        }
+    }
+
+    private static long edgeId(int a, int b) {
+        return ((long) Math.min(a, b) << 32) | Math.max(a, b);
+    }
+
+    private void trace(List<Integer> path, short[] distance, boolean closed) {
+        int last = path.size() - 1;
+        var raw = new Point[last + 1];
+        for (int i = 0; i <= last; i++) {
+            int cell = path.get(i);
+            int x = cell % side * 32 + 16, z = cell / side * 32 + 16;
+            Point prev = i == 0 ? null : raw[i - 1];
+            raw[i] = new Point(i == 0 ? x : prev.x + topology.delta((int) prev.x, x),
+                    i == 0 ? z : prev.z + topology.delta((int) prev.z, z), height(distance[cell]));
+        }
+        var controls = raw.clone();
+        // Average across several cells to remove grid stairs. Keep junctions fixed so
+        // that all branches meet at the same position and height.
+        for (int i = closed ? 0 : 1; i < last; i++) {
+            int radius = closed ? Math.min(3, (last - 1) / 2) : Math.min(3, Math.min(i, last - i));
+            double x = 0, z = 0, h = 0;
+            for (int j = -radius; j <= radius; j++) {
+                Point p = pathPoint(raw, i + j, closed);
+                int w = radius + 1 - Math.abs(j);
+                x += w * p.x; z += w * p.z; h += w * p.height;
+            }
+            double sum = (radius + 1) * (radius + 1);
+            controls[i] = new Point(x / sum, z / sum, h / sum);
+        }
+        if (closed) {
+            controls[last] = new Point(controls[0].x + raw[last].x - raw[0].x,
+                    controls[0].z + raw[last].z - raw[0].z, controls[0].height);
+        }
+        for (int i = 0; i < last; i++) {
+            Point a = controls[i], b = controls[i + 1];
+            Point before = pathPoint(controls, i - 1, closed), after = pathPoint(controls, i + 2, closed);
+            double scaleA = !closed && i == 0 ? 1 : 0.5;
+            double scaleB = !closed && i + 1 == last ? 1 : 0.5;
+            int pieces = Math.max(2, (int) Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 9));
+            Point previous = a;
+            for (int j = 1; j <= pieces; j++) {
+                double t = (double) j / pieces;
+                Point point = new Point(cubic(a.x, b.x, (b.x - before.x) * scaleA, (after.x - a.x) * scaleB, t),
+                        cubic(a.z, b.z, (b.z - before.z) * scaleA, (after.z - a.z) * scaleB, t),
+                        cubic(a.height, b.height, (b.height - before.height) * scaleA,
+                                (after.height - a.height) * scaleB, t));
+                double dx = point.x - previous.x, dz = point.z - previous.z;
+                double lengthSquared = dx * dx + dz * dz;
+                if (lengthSquared > 1e-6) {
+                    add(new Segment(previous.x, previous.z, dx, dz, previous.height, point.height, 1 / lengthSquared));
+                }
+                previous = point;
+            }
+        }
+    }
+
+    private static Point pathPoint(Point[] path, int i, boolean closed) {
+        int last = path.length - 1;
+        if (!closed) return path[Math.max(0, Math.min(last, i))];
+        Point point = path[Math.floorMod(i, last)];
+        int lap = Math.floorDiv(i, last);
+        return lap == 0 ? point : new Point(point.x + lap * (path[last].x - path[0].x),
+                point.z + lap * (path[last].z - path[0].z), point.height);
+    }
+
+    private static double cubic(double a, double b, double da, double db, double t) {
+        return a + t * (da + t * (3 * (b - a) - 2 * da - db + t * (2 * (a - b) + da + db)));
     }
 
     private static double height(short radius) {
@@ -68,10 +165,10 @@ final class TectonicRidgeLines {
     }
 
     private void add(Segment s) {
-        for (int z = Math.floorDiv(s.z + Math.min(0, s.dz) - REACH, 32);
-             z <= Math.floorDiv(s.z + Math.max(0, s.dz) + REACH, 32); z++) {
-            for (int x = Math.floorDiv(s.x + Math.min(0, s.dx) - REACH, 32);
-                 x <= Math.floorDiv(s.x + Math.max(0, s.dx) + REACH, 32); x++) {
+        for (int z = bucket(s.z + Math.min(0, s.dz) - REACH);
+             z <= bucket(s.z + Math.max(0, s.dz) + REACH); z++) {
+            for (int x = bucket(s.x + Math.min(0, s.dx) - REACH);
+                 x <= bucket(s.x + Math.max(0, s.dx) + REACH); x++) {
                 buckets.computeIfAbsent(key(x, z), ignored -> new ArrayList<>()).add(s);
             }
         }
@@ -82,11 +179,13 @@ final class TectonicRidgeLines {
         if (segments == null) return new Profile(0, REACH);
         double relief = 0, closest = REACH;
         for (var s : segments) {
-            int u = topology.delta(s.x, x), v = topology.delta(s.z, z);
-            double t = Math.max(0, Math.min(1, (u * s.dx + v * s.dz) / (double) (s.dx * s.dx + s.dz * s.dz)));
-            double run = Math.hypot(u - t * s.dx, v - t * s.dz);
+            double u = delta(s.x, x), v = delta(s.z, z);
+            double t = Math.max(0, Math.min(1, (u * s.dx + v * s.dz) * s.inverseLengthSquared));
+            double dx = u - t * s.dx, dz = v - t * s.dz;
+            double squared = dx * dx + dz * dz;
+            if (squared >= REACH * REACH) continue;
+            double run = Math.sqrt(squared);
             closest = Math.min(closest, run);
-            if (run >= REACH) continue;
             // Sharper at the crest, less steep toward the flanks. Envelope of continuous
             // faces: changing the winning segment cannot open a discontinuous trench.
             double fall = 1.8 * Math.min(12, run) + TectonicMountains.FACE * Math.max(0, run - 12);
@@ -95,6 +194,13 @@ final class TectonicRidgeLines {
         }
         return new Profile(relief, closest);
     }
+
+    private double delta(double a, int b) {
+        int base = (int) Math.floor(a);
+        return topology.delta(base, b) - (a - base);
+    }
+
+    private static int bucket(double coordinate) { return (int) Math.floor(coordinate / 32); }
 
     private int neighbor(int i, int d) { return key(i % side + X[d], i / side + Z[d]); }
     private int key(int x, int z) { return Math.floorMod(z, side) * side + Math.floorMod(x, side); }

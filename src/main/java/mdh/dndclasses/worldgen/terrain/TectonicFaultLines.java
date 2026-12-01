@@ -2,18 +2,24 @@ package mdh.dndclasses.worldgen.terrain;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.HashSet;
 import java.util.Set;
 
-/** A sparse index of the original fault edges and short links across raster gaps. */
+/** Traces divergent fault edges into angular cuts with independently shaped walls. */
 final class TectonicFaultLines {
     private static final int CELL = 32;
-    private static final int WIDTH = 24;
-    private final Map<Integer, List<Segment>> buckets = new HashMap<>();
+    private final Map<Integer, List<Triangle>> buckets = new HashMap<>();
     private final int side, period;
-    private record Segment(int x, int z, int dx, int dz, double start, double length, double total) {}
+    private record Point(double x, double z) {
+        Point offset(double dx, double dz) { return new Point(x + dx, z + dz); }
+        double distance(Point other) { return Math.hypot(other.x - x, other.z - z); }
+    }
+    private record Cut(Point center, Point left, Point right, double tip) {}
+    private record Triangle(Point a, double ux, double uz, double vx, double vz,
+                            double inverseArea, double edgeA, double edgeB, double edgeC,
+                            double tipA, double tipB, double tipC) {}
     record View(int x, int z, int size) {}
     private View longest;
     private double longestLength;
@@ -76,7 +82,7 @@ final class TectonicFaultLines {
                         a = b;
                         b = c;
                     }
-                    trace(path);
+                    trace(path, loops && b == path.get(0));
                 }
             }
         }
@@ -105,50 +111,124 @@ final class TectonicFaultLines {
         return ((long) Math.min(a, b) << 32) | Math.max(a, b);
     }
 
-    private void trace(List<Integer> path) {
+    private void trace(List<Integer> path, boolean closed) {
         if (path.size() < 4) return;
         int n = path.size();
-        int[] x = new int[n], z = new int[n];
+        Point[] raw = new Point[n];
         for (int i = 0; i < n; i++) {
             int p = path.get(i), u = p % side * CELL, v = p / side * CELL;
-            x[i] = i == 0 ? u : x[i - 1] + delta(x[i - 1], u);
-            z[i] = i == 0 ? v : z[i - 1] + delta(z[i - 1], v);
+            raw[i] = i == 0 ? new Point(u, v)
+                    : raw[i - 1].offset(delta(raw[i - 1].x, u), delta(raw[i - 1].z, v));
         }
-        // Chaikin corner cuts collapse grid stairs into diagonal segments while retaining
-        // the original endpoints. The carved centerline remains a polyline.
-        int[] u = new int[2 * n], v = new int[2 * n];
-        u[0] = x[0]; v[0] = z[0];
-        for (int i = 0; i < n - 1; i++) {
-            u[2 * i + 1] = (3 * x[i] + x[i + 1]) / 4; v[2 * i + 1] = (3 * z[i] + z[i + 1]) / 4;
-            u[2 * i + 2] = (x[i] + 3 * x[i + 1]) / 4; v[2 * i + 2] = (z[i] + 3 * z[i + 1]) / 4;
+        Point[] guide = raw.clone();
+        double[] stations = new double[n];
+        for (int i = 1; i < n - 1; i++) {
+            guide[i] = new Point((raw[i - 1].x + 2 * raw[i].x + raw[i + 1].x) / 4,
+                    (raw[i - 1].z + 2 * raw[i].z + raw[i + 1].z) / 4);
         }
-        u[2 * n - 1] = x[n - 1]; v[2 * n - 1] = z[n - 1];
-        double total = 0;
-        for (int i = 1; i < u.length; i++) total += Math.hypot(u[i] - u[i - 1], v[i] - v[i - 1]);
+        for (int i = 1; i < n; i++) stations[i] = stations[i - 1] + guide[i].distance(guide[i - 1]);
+        double total = stations[n - 1];
         if (total < 88) return;
-        double at = 0;
-        for (int i = 1; i < u.length; i++) {
-            int dx = u[i] - u[i - 1], dz = v[i] - v[i - 1];
-            double length = Math.hypot(dx, dz);
-            if (length == 0) continue;
-            add(new Segment(Math.floorMod(u[i - 1], period), Math.floorMod(v[i - 1], period), dx, dz, at, length, total));
-            at += length;
+        int pieces = Math.max(closed ? 4 : 2, (int) Math.ceil(total / 96));
+        Point[] center = new Point[pieces + 1];
+        center[0] = guide[0];
+        center[pieces] = guide[n - 1];
+        int salt = path.get(0) * 31 + path.get(n - 1);
+        for (int i = 1, edge = 1; i < pieces; i++) {
+            double at = total / pieces * (i + 0.17 * joint(salt + i * 11));
+            while (stations[edge] <= at) edge++;
+            Point a = guide[edge - 1], b = guide[edge];
+            double t = (at - stations[edge - 1]) / (stations[edge] - stations[edge - 1]);
+            Point before = guide[Math.max(0, edge - 2)], after = guide[Math.min(n - 1, edge + 1)];
+            double run = before.distance(after);
+            double turn = Math.copySign(Math.min(40, total / pieces * (0.26 + 0.13 * joint(salt + i * 7))),
+                    ((i + salt) & 1) == 0 ? 1 : -1);
+            Point point = new Point(mix(a.x, b.x, t), mix(a.z, b.z, t));
+            center[i] = run < 1 ? point : point.offset((before.z - after.z) * turn / run, (after.x - before.x) * turn / run);
         }
-        if (total > longestLength) {
-            longestLength = total;
-            int minX = java.util.Arrays.stream(u).min().orElseThrow(), maxX = java.util.Arrays.stream(u).max().orElseThrow();
-            int minZ = java.util.Arrays.stream(v).min().orElseThrow(), maxZ = java.util.Arrays.stream(v).max().orElseThrow();
-            longest = new View((minX + maxX) / 2, (minZ + maxZ) / 2,
-                    Math.max(maxX - minX, maxZ - minZ) + 80);
+
+        double[] lengths = new double[pieces + 1];
+        for (int i = 1; i <= pieces; i++) lengths[i] = lengths[i - 1] + center[i].distance(center[i - 1]);
+        double carvedLength = lengths[pieces];
+        Cut previous = null, first = null;
+        for (int i = 0; i <= pieces; i++) {
+            Point p = center[i];
+            Cut cut;
+            if (closed && i == pieces) {
+                cut = new Cut(p, first.left.offset(p.x - first.center.x, p.z - first.center.z),
+                        first.right.offset(p.x - first.center.x, p.z - first.center.z), 1);
+            } else {
+                Point before = i > 0 ? center[i - 1] : closed
+                        ? center[pieces - 1].offset(p.x - center[pieces].x, p.z - center[pieces].z) : p;
+                Point after = i < pieces ? center[i + 1] : p;
+                double tip = closed ? 1 : Math.min(1, Math.min(lengths[i], carvedLength - lengths[i]) / 28);
+                cut = crossSection(p, before, after, tip, salt + i * 19);
+            }
+            if (i == 0) first = cut;
+            if (previous != null) {
+                wall(previous, cut, previous.left, cut.left);
+                wall(previous, cut, previous.right, cut.right);
+            }
+            previous = cut;
+        }
+
+        if (carvedLength > longestLength) {
+            longestLength = carvedLength;
+            double minX = center[0].x, maxX = minX, minZ = center[0].z, maxZ = minZ;
+            for (Point p : center) {
+                minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+                minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+            }
+            longest = new View((int) Math.round((minX + maxX) / 2), (int) Math.round((minZ + maxZ) / 2),
+                    (int) Math.ceil(Math.max(maxX - minX, maxZ - minZ)) + 100);
         }
     }
 
-    private void add(Segment s) {
-        for (int z = Math.floorDiv(s.z + Math.min(0, s.dz) - WIDTH, CELL);
-             z <= Math.floorDiv(s.z + Math.max(0, s.dz) + WIDTH, CELL); z++) {
-            for (int x = Math.floorDiv(s.x + Math.min(0, s.dx) - WIDTH, CELL);
-                 x <= Math.floorDiv(s.x + Math.max(0, s.dx) + WIDTH, CELL); x++) {
-                buckets.computeIfAbsent(key(x, z), ignored -> new ArrayList<>()).add(s);
+    private static Cut crossSection(Point p, Point before, Point after, double tip, int salt) {
+        double incoming = p.distance(before), outgoing = p.distance(after);
+        double ax = incoming < 1 ? 0 : (before.z - p.z) / incoming;
+        double az = incoming < 1 ? 0 : (p.x - before.x) / incoming;
+        double bx = outgoing < 1 ? ax : (p.z - after.z) / outgoing;
+        double bz = outgoing < 1 ? az : (after.x - p.x) / outgoing;
+        if (incoming < 1) { ax = bx; az = bz; }
+        // Both segments meet at the angle bisector. Bound the miter for near reversals.
+        double divisor = Math.max(0.85, 1 + ax * bx + az * bz);
+        double nx = (ax + bx) / divisor, nz = (az + bz) / divisor;
+        double limit = 0.26 * Math.min(incoming, outgoing);
+        double left = Math.min(17 + 7 * joint(salt), limit);
+        double right = Math.min(17 + 7 * joint(salt + 151), limit);
+        return new Cut(p, p.offset(nx * left, nz * left), p.offset(-nx * right, -nz * right), tip);
+    }
+
+    private void wall(Cut a, Cut b, Point edgeA, Point edgeB) {
+        // Give each wall a second offset inside the segment. Its angular profile
+        // has separate widths on the two sides, while the floor runs through each joint.
+        double phase = 0.30 + 0.17 * joint((int) (edgeA.x + 71 * edgeA.z + edgeB.x));
+        Point center = new Point(mix(a.center.x, b.center.x, phase), mix(a.center.z, b.center.z, phase));
+        double spread = 0.62 + 0.50 * (1 + joint((int) (edgeB.x - 53 * edgeB.z)));
+        Point edge = center.offset((mix(edgeA.x, edgeB.x, phase) - center.x) * spread,
+                (mix(edgeA.z, edgeB.z, phase) - center.z) * spread);
+        Cut middle = new Cut(center, edge, edge, mix(a.tip, b.tip, phase));
+        wallStrip(a, middle, edgeA, edge);
+        wallStrip(middle, b, edge, edgeB);
+    }
+
+    private void wallStrip(Cut a, Cut b, Point edgeA, Point edgeB) {
+        add(a.center, b.center, edgeB, 0, 0, 1, a.tip, b.tip, b.tip);
+        add(a.center, edgeB, edgeA, 0, 1, 1, a.tip, b.tip, a.tip);
+    }
+
+    private void add(Point a, Point b, Point c, double edgeA, double edgeB, double edgeC,
+                     double tipA, double tipB, double tipC) {
+        double ux = b.x - a.x, uz = b.z - a.z, vx = c.x - a.x, vz = c.z - a.z;
+        double area = ux * vz - uz * vx;
+        if (Math.abs(area) < 1e-6) return;
+        var triangle = new Triangle(a, ux, uz, vx, vz, 1 / area, edgeA, edgeB, edgeC, tipA, tipB, tipC);
+        for (int z = bucket(Math.min(a.z, Math.min(b.z, c.z)));
+             z <= bucket(Math.max(a.z, Math.max(b.z, c.z))); z++) {
+            for (int x = bucket(Math.min(a.x, Math.min(b.x, c.x)));
+                 x <= bucket(Math.max(a.x, Math.max(b.x, c.x))); x++) {
+                buckets.computeIfAbsent(key(x, z), ignored -> new ArrayList<>()).add(triangle);
             }
         }
     }
@@ -158,22 +238,16 @@ final class TectonicFaultLines {
         if (nearby == null) return 0;
         double best = 0;
         for (var s : nearby) {
-            int u = delta(s.x, x), v = delta(s.z, z);
-            double t = Math.max(0, Math.min(1, (u * s.dx + v * s.dz) / (double) (s.dx * s.dx + s.dz * s.dz)));
-            double a = u - t * s.dx, b = v - t * s.dz;
-            double along = s.start + t * s.length;
-            double tip = Math.max(0, Math.min(1, Math.min(along, s.total - along) / 30));
-            int band = (int) (along / 37);
-            double phase = along / 37 - band;
-            double width = 18 + mix(joint(band), joint(band + 1), phase * phase * (3 - 2 * phase)) * 5;
-            width *= 0.35 + 0.65 * tip;
-            double edge = Math.sqrt(a * a + b * b);
-            double flank = Math.max(0, Math.min(1, (width - edge) / Math.max(2, width - 4)));
-            // Small ribs interrupt the walls, without placing isolated columns in the floor.
-            if (flank < 1) flank *= 1 - 0.32 * Math.max(0, joint((int) (along / 11)))
-                    * Math.min(flank, 1 - flank);
-            // Expose steep irregular walls and leave a narrow continuous floor.
-            best = Math.max(best, tip * Math.pow(flank, 0.72));
+            double xFromA = delta(s.a.x, x), zFromA = delta(s.a.z, z);
+            double b = (xFromA * s.vz - zFromA * s.vx) * s.inverseArea;
+            double c = (s.ux * zFromA - s.uz * xFromA) * s.inverseArea;
+            double a = 1 - b - c;
+            if (a < -1e-9 || b < -1e-9 || c < -1e-9) continue;
+            double edge = a * s.edgeA + b * s.edgeB + c * s.edgeC;
+            double tip = a * s.tipA + b * s.tipB + c * s.tipC;
+            double flank = Math.min(1, Math.max(0, (1 - edge) / 0.87));
+            double depth = tip * flank * (1.65 - 0.65 * flank);
+            best = Math.max(best, Math.min(1, depth));
         }
         return best;
     }
@@ -185,6 +259,10 @@ final class TectonicFaultLines {
 
     private static double mix(double a, double b, double t) { return a + (b - a) * t; }
 
-    private int delta(int a, int b) { return Math.floorMod(b - a + period / 2, period) - period / 2; }
+    private double delta(double a, double b) {
+        double difference = b - a;
+        return difference - Math.floor(difference / period + 0.5) * period;
+    }
+    private static int bucket(double coordinate) { return (int) Math.floor(coordinate / CELL); }
     private int key(int x, int z) { return Math.floorMod(z, side) * side + Math.floorMod(x, side); }
 }

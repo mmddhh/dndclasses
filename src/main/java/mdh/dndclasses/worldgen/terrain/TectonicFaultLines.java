@@ -32,8 +32,14 @@ final class TectonicFaultLines {
                 int norm = dx * dx + dz * dz;
                 if (norm == 0 || norm > 5) continue;
                 int j = key(x + dx, z + dz), other = ends.getOrDefault(j, -1);
-                if (other < 0 || dot(dir, dx, dz) <= 0 || dot(other, -dx, -dz) <= 0) continue;
-                double rank = (dot(dir, dx, dz) + dot(other, -dx, -dz)) / (double) (norm * norm);
+                if (other < 0) continue;
+                int forward = dot(dir, dx, dz), back = dot(other, -dx, -dz);
+                // A raster stair can put the two tips on the same cross-section,
+                // or one cell past one another. Opposite tips may bridge that offset.
+                boolean stair = ((dir + 2) & 3) == other && norm <= 2
+                        && (dir % 2 == 0 ? dz != 0 : dx != 0);
+                if (!stair && (forward <= 0 || back <= 0)) continue;
+                double rank = (3.0 + forward + back) / (norm * norm);
                 if (rank > score || rank == score && j < best) { score = rank; best = j; }
             }
             if (best >= 0) next.put(i, best);

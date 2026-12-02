@@ -132,15 +132,11 @@ public final class TectonicSnapshot {
             for (int d = 0; d < DX.length; d++) {
                 int i = neighbor(side, j, -DX[d], -DZ[d]);
                 if (surface[i] != 0 || direction[i] != d) continue;
-                fill[i] = (short) Math.min(fill[i], fill[j] + 12);
+                fill[i] = surface[j] == 0
+                        ? (short) Math.max(fill[j], Math.min(fill[i], fill[j] + 12))
+                        : fill[j];
                 queue[count++] = i;
             }
-        }
-        for (int at = count - 1; at >= 0; at--) {
-            int i = queue[at], d = direction[i];
-            if (d < 0 || surface[i] != 0) continue;
-            int j = neighbor(side, i, DX[d], DZ[d]);
-            if (surface[j] == 0) fill[j] = (short) Math.min(fill[j], fill[i]);
         }
     }
 
@@ -355,9 +351,7 @@ public final class TectonicSnapshot {
             double distance = Math.sqrt(squared) - radius;
             if (distance >= edge) continue;
             edge = distance;
-            // Arrive at the receiving stage before crossing the half-cell shoreline.
-            double downstream = surface[j] == 0 ? t : clamp(t / 0.40);
-            stage = (int) Math.round(lerp(fill[i], fill[j], downstream));
+            stage = (int) Math.round(lerp(fill[i], fill[j], t));
             depth = 1 + (int) Math.round(Math.max(0, 1 - squared / (radius * radius)) * (2 + radius * 0.45));
         }
         if (basin != 0) {
@@ -383,10 +377,10 @@ public final class TectonicSnapshot {
     }
 
     private double riverOffset(int cell, boolean east) {
-        if (incoming[cell] < 0 || surface[cell] != 0) return 0;
+        if (incoming[cell] < 0 || surface[cell] != 0 || riverMouth(cell)) return 0;
         int side = topology.gridSize();
         int x = cell % side * 32 + 16, z = cell / side * 32 + 16;
-        return 9 * shoreNoise(east ? z : x, east ? x : topology.wrap(z + 197), 128);
+        return 5 * shoreNoise(east ? z : x, east ? x : topology.wrap(z + 197), 128);
     }
 
     private double channelWidth(int cell, int radius) {

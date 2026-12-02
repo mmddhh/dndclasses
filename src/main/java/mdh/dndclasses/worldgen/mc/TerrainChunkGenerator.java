@@ -91,7 +91,8 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
             for (int step = 0; step < stages.size(); step++) {
                 for (var placed : stages.get(step)) {
                     // The block sampler already applies regional and alpine snow and ice.
-                    if (placed.value().feature().value().feature() != Feature.FREEZE_TOP_LAYER) {
+                    if (placed.value().feature().value().feature() != Feature.FREEZE_TOP_LAYER
+                            && placed.value().feature().value().feature() != Feature.SPRING) {
                         builder.addFeature(step, placed);
                     }
                 }
@@ -245,7 +246,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     }
 
     private static int top(TerrainColumns.Column column) {
-        return Math.max(column.ground(), column.water());
+        return Math.max(column.ground() + (column.snowLayers() > 0 ? 1 : 0), column.water());
     }
 
     private static BlockState blockAt(TerrainColumns sampler, TerrainColumns.Column column,
@@ -264,6 +265,9 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         }
         if (y <= column.water()) {
             return y == column.water() && column.waterTemperature() <= 0.0D ? ICE : WATER;
+        }
+        if (y == column.ground() + 1 && column.snowLayers() > 0) {
+            return Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, column.snowLayers());
         }
         return AIR;
     }
@@ -321,10 +325,10 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
             return SAND;
         }
         double temperature = column.groundTemperature();
-        if (temperature <= -0.8D) {
+        if (column.snowLayers() < 0 && temperature <= -0.8D) {
             return SNOW;
         }
-        if (temperature < 0.3D && snowJitter(x, z) > temperature) {
+        if (column.snowLayers() < 0 && temperature < 0.3D && snowJitter(x, z) > temperature) {
             return Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, temperature < -0.4 ? 3 : 1);
         }
         return switch (column.biome()) {

@@ -9,7 +9,7 @@ final class TectonicMountains {
     static final double MAX_RELIEF = 300 - MOUNTAIN_START;
     static final double FACE = Math.tan(Math.toRadians(50));
     private final int side;
-    private final short[] distance, support;
+    private final short[] distance;
     private final long seed;
     private final TectonicRidgeLines ridges;
 
@@ -22,18 +22,13 @@ final class TectonicMountains {
         }
         // Periodic chamfer distance: axial and diagonal steps cost 10 and 14.
         for (int repeat = 0; repeat < 2; repeat++) {
-            sweep(distance, 1, false);
-            sweep(distance, -1, false);
-        }
-        support = distance.clone();
-        for (int repeat = 0; repeat < 2; repeat++) {
-            sweep(support, 1, true);
-            sweep(support, -1, true);
+            sweep(distance, 1);
+            sweep(distance, -1);
         }
         ridges = new TectonicRidgeLines(distance, side);
     }
 
-    private void sweep(short[] field, int step, boolean spread) {
+    private void sweep(short[] field, int step) {
         int start = step > 0 ? 0 : side - 1;
         for (int z = start; z >= 0 && z < side; z += step) {
             int row = z * side, up = Math.floorMod(z - step, side) * side;
@@ -42,13 +37,8 @@ final class TectonicMountains {
                 int right = x == side - 1 - start ? start : x + step;
                 int i = row + x;
                 if (distance[i] == 0) continue;
-                if (spread) {
-                    field[i] = (short) Math.max(field[i], Math.max(Math.max(field[row + left], field[up + x]) - 4,
-                            Math.max(field[up + left], field[up + right]) - 6));
-                } else {
-                    field[i] = (short) Math.min(field[i], Math.min(Math.min(field[row + left], field[up + x]) + 10,
-                            Math.min(field[up + left], field[up + right]) + 14));
-                }
+                field[i] = (short) Math.min(field[i], Math.min(Math.min(field[row + left], field[up + x]) + 10,
+                        Math.min(field[up + left], field[up + right]) + 14));
             }
         }
     }
@@ -59,33 +49,19 @@ final class TectonicMountains {
         double base = Math.min(original, WHITE + TectonicSnapshot.SEA);
         double mask = Math.max(0, original - WHITE - TectonicSnapshot.SEA);
         if (mask == 0) return new Slope(base, 0);
-        double d = field(distance, x, z) / 10, width = field(support, x, z) / 10;
+        double d = field(distance, x, z) / 10;
         double inward = Math.max(0, d - 0.5) * 32;
         if (mask < 2.0) {
             double gx = (map.continuousGround(x + 4, z) - map.continuousGround(x - 4, z)) / 8;
             double gz = (map.continuousGround(x, z + 4) - map.continuousGround(x, z - 4)) / 8;
             double contourRun = mask / Math.max(0.015, Math.hypot(gx, gz));
-            inward = mix(contourRun, inward, fade(mask / 2));
+            inward = mix(Math.min(inward + 16, contourRun), inward, fade(mask / 2));
         }
-        double halfWidth = Math.max(0, width - 0.5) * 32;
-        double crestHeight = MAX_RELIEF * Math.tanh(FACE * halfWidth / MAX_RELIEF);
-        double apron = FACE * inward;
-        double waist = halfWidth > 0 ? inward / halfWidth : 0;
         var ridge = ridges.profile(x, z);
-        double flank = Math.max(0, waist) * crestHeight * 0.40;
         double awayFromCrest = fade(Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)));
-        // Ease the joins on the flanks; keep the crest and the outer height limit intact.
-        double join = 6 * awayFromCrest * Math.min(1, apron / 24);
-        double face = smoothMax(flank, ridge.relief(), join);
-        double relief = Math.max(0, -smoothMax(-apron, -face, join));
+        double relief = ridge.relief() * fade(Math.min(1, inward / (20 + 0.5 * ridge.relief())))
+                * fade(Math.min(1, mask / 1.5));
         return new Slope(base + relief, awayFromCrest * Math.min(1, relief / 20));
-    }
-
-    private static double smoothMax(double a, double b, double radius) {
-        double value = Math.max(a, b);
-        if (radius <= 0) return value;
-        double overlap = Math.max(0, radius - Math.abs(a - b));
-        return value + overlap * overlap / (4 * radius);
     }
 
     double uplandElevation(int x, int z, double base) {
@@ -96,7 +72,8 @@ final class TectonicMountains {
         }
         double blend = fade(Math.min(1, (base - HILL_START) / 12))
                 * fade(Math.min(1, (PLATEAU_START - base) / 16));
-        return shelf(base) + blend * 22 * noise(x, z, 280);
+        double shoulder = noise(x, z, 280);
+        return shelf(base + blend * 12 * shoulder) + blend * 13 * noise(x + 157, z - 79, 560);
     }
 
     private static double shelf(double base) {
@@ -133,6 +110,26 @@ final class TectonicMountains {
         return original > MOUNTAIN_START ? mountainSlope(x, z, original, map).height
                 : original >= HILL_START ? uplandElevation(x, z, original) : original;
     }
+
+    record SnowCover(int layers, boolean ice) {}
+
+    SnowCover snowCover(int x, int z, double temperature, TectonicSnapshot map) {
+        double center = slopeHeight(x, z, map);
+        double west = slopeHeight(x - 6, z, map), east = slopeHeight(x + 6, z, map);
+        double north = slopeHeight(x, z - 6, map), south = slopeHeight(x, z + 6, map);
+        double steep = Math.hypot(east - west, south - north) / 12;
+        double hollow = (west + east + north + south) / 4 - center;
+        double exposure = Math.min(2, Math.max(-2, hollow)) * 0.8;
+        double climate = (-temperature + exposure + 2 * noise(x, z, 112)) / 7;
+        double retention = fade(clamp((1.25 - steep) / 1.05));
+        int layers = (int) Math.round(8 * clamp(climate) * retention);
+        // A flat cross-section trough can hold ice. A single negative texture value cannot.
+        boolean ice = temperature <= -8 && steep < 0.30 && hollow > 1.6
+                && Math.max(Math.min(west, east), Math.min(north, south)) > center + 2;
+        return new SnowCover(layers, ice);
+    }
+
+    private static double clamp(double value) { return Math.max(0, Math.min(1, value)); }
 
     private double field(short[] f, int x, int z) {
         int wx = Math.floorMod(x - 16, WorldTopology.DEFAULT_SIDE);

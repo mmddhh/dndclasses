@@ -49,6 +49,11 @@ public final class TectonicSnapshot {
     int faults(int cell) { return faults[cell]; }
     int riverRadius(int cell) { return width[cell]; }
     int riverDirection(int cell) { return direction[cell]; }
+    boolean riverMouth(int cell) {
+        int d = direction[cell];
+        return surface[cell] == 0 && d >= 0
+                && surface[neighbor(topology.gridSize(), cell, DX[d], DZ[d])] != 0;
+    }
     static int riverDx(int direction) { return DX[direction]; }
     static int riverDz(int direction) { return DZ[direction]; }
 
@@ -313,7 +318,6 @@ public final class TectonicSnapshot {
         double baseHeight = Float.intBitsToFloat((int) baseline);
         int ground = (int) Math.round(baseHeight);
         int basin = (int) (baseline >> 32);
-        if (basin == 1) return new Sample(ground, SEA, false, true, ground >= SEA - 5, 0);
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
         int stage = DRY, depth = 0;
         double edge = 32;
@@ -328,8 +332,8 @@ public final class TectonicSnapshot {
             int j = neighbor(side, i, sx, sz);
             int from = incoming[i] > 0 ? incoming[i] - 1 : d;
             int to = incoming[j] > 0 && direction[j] >= 0 ? direction[j] : d;
-            double startX = 7.0 * (sx - DX[from]), startZ = 7.0 * (sz - DZ[from]);
-            double endX = sx * 32 + 7.0 * (DX[to] - sx), endZ = sz * 32 + 7.0 * (DZ[to] - sz);
+            double startX = riverOffset(i, true), startZ = riverOffset(i, false);
+            double endX = sx * 32 + riverOffset(j, true), endZ = sz * 32 + riverOffset(j, false);
             double vx0 = endX - startX, vz0 = endZ - startZ;
             double mx = 12.0 * (DX[from] + sx), mz = 12.0 * (DZ[from] + sz);
             double nx = 12.0 * (DX[to] + sx), nz = 12.0 * (DZ[to] + sz);
@@ -346,44 +350,48 @@ public final class TectonicSnapshot {
             double ex = rx - (((ax * t + bx) * t + mx) * t + startX);
             double ez = rz - (((az * t + bz) * t + mz) * t + startZ);
             int endWidth = width[j] > 0 ? width[j] : width[i];
-            double radius = lerp(width[i], endWidth, t * t * (3 - 2 * t));
+            double radius = lerp(channelWidth(i, width[i]), channelWidth(j, endWidth), t * t * (3 - 2 * t));
             double squared = ex * ex + ez * ez;
             double distance = Math.sqrt(squared) - radius;
             if (distance >= edge) continue;
             edge = distance;
-            stage = (int) Math.round(lerp(fill[i], fill[j], t));
+            // Arrive at the receiving stage before crossing the half-cell shoreline.
+            double downstream = surface[j] == 0 ? t : clamp(t / 0.40);
+            stage = (int) Math.round(lerp(fill[i], fill[j], downstream));
             depth = 1 + (int) Math.round(Math.max(0, 1 - squared / (radius * radius)) * (2 + radius * 0.45));
         }
         if (basin != 0) {
-            int wet = basin - 70;
-            return new Sample(Math.min(ground, wet - 1), wet, false, false, true, 0);
+            int wet = basin == 1 ? SEA : basin - 70;
+            int bed = Math.min(ground, wet - 1);
+            if (edge <= 0) bed = Math.min(bed, Math.max(-63, wet - depth));
+            return new Sample(bed, wet, false, basin == 1, basin != 1 || bed >= wet - 5, 0);
         }
         if (edge <= 0) {
             return new Sample(Math.max(-63, stage - depth), stage, true, false, true, 0);
         }
         int shoreStage = shoreIndex[nearest] ? shoreStage(wx, wz) : DRY;
         boolean shore = shoreStage != DRY;
-        int shaped = ground;
+        double surfaceHeight = baseHeight;
         if (stage != DRY && edge < 28) {
-            double t = clamp((edge - 1) / 27);
-            double shoulder = Math.max(0, ground - stage - 1);
-            shaped = (int) Math.round(stage + 1 + shoulder * t * t * (3 - 2 * t));
-            if (ground <= stage && edge > BANK_WIDTH) {
-                shaped = (int) Math.round(lerp(stage + 1, ground, clamp((edge - BANK_WIDTH) / 24)));
-            }
+            double t = clamp(edge / 28);
+            surfaceHeight = lerp(stage + Math.min(2, edge * 0.40), baseHeight, t * t * (3 - 2 * t));
+            if (edge <= 1.5) surfaceHeight = Math.max(stage, surfaceHeight);
         }
-        if (shore) shaped = Math.max(shaped, shoreStage);
-        double surfaceHeight = shaped;
-        if (!shore && edge > BANK_WIDTH) {
-            surfaceHeight = baseHeight;
-            if (stage != DRY && edge < 28) {
-                double t = clamp((edge - 1) / 27);
-                surfaceHeight = stage + 1 + Math.max(0, baseHeight - stage - 1) * t * t * (3 - 2 * t);
-                if (baseHeight <= stage) surfaceHeight = lerp(stage + 1, baseHeight, clamp((edge - BANK_WIDTH) / 24));
-            }
-        }
-        return new Sample(shaped, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
+        if (shore && stage == DRY) surfaceHeight = baseHeight;
+        return new Sample((int) Math.round(surfaceHeight), DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
                 : clamp((edge - BANK_WIDTH) / 26), surfaceHeight);
+    }
+
+    private double riverOffset(int cell, boolean east) {
+        if (incoming[cell] < 0 || surface[cell] != 0) return 0;
+        int side = topology.gridSize();
+        int x = cell % side * 32 + 16, z = cell / side * 32 + 16;
+        return 9 * shoreNoise(east ? z : x, east ? x : topology.wrap(z + 197), 128);
+    }
+
+    private double channelWidth(int cell, int radius) {
+        int side = topology.gridSize();
+        return Math.max(2, radius * (1 + 0.23 * shoreNoise(cell % side * 32 + 16, cell / side * 32 + 16, 128)));
     }
 
     int naturalGround(int x, int z) {
@@ -414,11 +422,12 @@ public final class TectonicSnapshot {
         int kind = 0;
         boolean coast = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d] == 1;
         if (coast) {
-            double roughness = shoreNoise(x, z) * 0.40;
-            if (interpolate(coast(a), coast(b), coast(c), coast(d), tx, tz) + roughness < 0) {
+            double roughness = shoreNoise(x, z, 32) * 0.75;
+            double margin = interpolate(coast(a), coast(b), coast(c), coast(d), tx, tz) + roughness;
+            if (margin < 0) {
                 return packBaseline(1, Math.min(ground, SEA - 1));
             }
-            ground = Math.max(ground, SEA);
+            ground = lerp(SEA, Math.max(ground, SEA), clamp(margin / 12));
         }
         if (surface[a] == 2 || surface[b] == 2 || surface[c] == 2 || surface[d] == 2) {
             double w0 = (1 - tx) * (1 - tz), w1 = tx * (1 - tz), w2 = (1 - tx) * tz, w3 = tx * tz;
@@ -428,7 +437,8 @@ public final class TectonicSnapshot {
             if (total > 0) {
                 int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
                 int stage = fill[dominant];
-                double margin = total - 0.48;
+                double margin = total - 0.48 + 0.18 * shoreNoise(x, z, 64)
+                        - 0.25 * clamp((ground - stage) / 24);
                 if (margin > 0) {
                     kind = 70 + stage;
                     // One signed contour defines both the waterline and a monotone shelf.
@@ -437,10 +447,11 @@ public final class TectonicSnapshot {
                     double deep = clamp((total - 0.76) / 0.24);
                     ground = Math.max(-63, Math.round(stage - lerp(depth,
                             Math.max(depth, stage - Math.round(ground)), deep * deep)));
-                } else if (total >= 0.20) {
-                    double dry = clamp(-margin / 0.28);
+                } else if (margin > -0.55) {
+                    double dry = clamp(-margin / 0.55);
                     double blend = dry * dry * (3 - 2 * dry);
-                    ground = lerp(stage, Math.max(stage, ground), blend);
+                    ground = lerp(stage, ground, blend);
+                    if (margin > -0.10) ground = Math.max(stage, ground);
                 }
             }
         }
@@ -467,10 +478,10 @@ public final class TectonicSnapshot {
         return stage;
     }
 
-    private static double shoreNoise(int x, int z) {
-        int a = x >> 3, b = z >> 3, period = WorldTopology.DEFAULT_SIDE >> 3;
+    private static double shoreNoise(int x, int z, int spacing) {
+        int a = x / spacing, b = z / spacing, period = WorldTopology.DEFAULT_SIDE / spacing;
         int east = (a + 1) % period, south = (b + 1) % period;
-        double u = (x & 7) / 8.0, v = (z & 7) / 8.0;
+        double u = (x % spacing) / (double) spacing, v = (z % spacing) / (double) spacing;
         return interpolate(shoreHash(a, b), shoreHash(east, b), shoreHash(a, south), shoreHash(east, south),
                 u * u * (3 - 2 * u), v * v * (3 - 2 * v));
     }

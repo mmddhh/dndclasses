@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v16-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v17-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -85,8 +85,10 @@ final class TectonicWorldAtlas {
                 <a href="index.html">返回世界总图</a><h1>Minecraft 方块采样</h1>
                 <p>每像素一格，上方为北。蓝色是水体，米色是沉积带，亮色代表更高。图中不包含装饰阶段的植被或结构。</p>
                 """);
-        int side = map.gridSide(), river = -1, lake = -1;
-        for (int i = 0; i < side * side && (river < 0 || lake < 0); i++) {
+        int side = map.gridSide(), river = -1, lake = -1, mouth = -1, shore = -1;
+        for (int i = 0; i < side * side && (river < 0 || lake < 0 || mouth < 0 || shore < 0); i++) {
+            if (mouth < 0 && map.riverMouth(i)) mouth = i;
+            if (shore < 0 && map.lakeCell(i) && i % side + 1 < side && !map.lakeCell(i + 1)) shore = i;
             if (river < 0 && map.riverRadius(i) >= 7 && !map.oceanCell(i) && !map.lakeCell(i)) river = i;
             if (lake < 0 && map.lakeCell(i)) {
                 var candidate = map.sample(i % side * 32 + 16, i / side * 32 + 16);
@@ -102,6 +104,18 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, -dz * scale, dx * scale, 22, "河道横截面");
         }
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
+        if (shore >= 0) {
+            int x = shore % side * 32 + 32, z = shore / side * 32 + 16;
+            blockSample(dir, html, columns, "lake-edge", "湖岸横剖面验收点", x, z);
+            profile(html, columns, x, z, 1, 0, 72, "湖岸横剖面");
+        }
+        if (mouth >= 0) {
+            int d = map.riverDirection(mouth), dx = TectonicSnapshot.riverDx(d), dz = TectonicSnapshot.riverDz(d);
+            int x = mouth % side * 32 + 16 + 16 * dx, z = mouth / side * 32 + 16 + 16 * dz;
+            blockSample(dir, html, columns, "mouth", "河口验收点", x, z);
+            double scale = 1 / Math.hypot(dx, dz);
+            profile(html, columns, x, z, dx * scale, dz * scale, 72, "河口纵剖面");
+        }
         TectonicDetails.Pond pond = null;
         TectonicDetails.Boulder hillBoulder = null, plateauBoulder = null;
         int ridge = -1, hills = -1, plateau = -1, snowGully = -1;
@@ -166,6 +180,12 @@ final class TectonicWorldAtlas {
             blockSample(dir, html, columns, "snow-gully", "高山雪槽", x, z);
             stages(dir, html, columns, "snow-gully", x, z, 112);
         } else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
+        if (seed == 4978040436583928044L) {
+            snowComparison(dir, html, columns, "f3-crest", "F3 山脊复测", -11920, -4942);
+            snowComparison(dir, html, columns, "f3-snow", "F3 雪坡复测", -15023, 267);
+        } else if (ridge >= 0) {
+            snowComparison(dir, html, columns, "peak-snow", "高山裸地与积雪", ridge % side * 32 + 16, ridge / side * 32 + 16);
+        }
         int basin = -1, basinY = 99;
         for (int i = 0; i < side * side; i++) {
             int stage = map.alpineLakeLevel(i);
@@ -338,6 +358,18 @@ final class TectonicWorldAtlas {
 
     private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,
                                     String id, String label, int x, int z, int span) throws IOException {
+        blockSample(dir, html, columns, id, label, x, z, span, false);
+    }
+
+    private static void snowComparison(Path dir, StringBuilder html, TerrainColumns columns, String id,
+                                       String label, int x, int z) throws IOException {
+        blockSample(dir, html, columns, id + "-bare", label + " · 裸地", x, z, 112, false);
+        blockSample(dir, html, columns, id + "-snow", label + " · 覆雪", x, z, 112, true);
+        stages(dir, html, columns, id, x, z, 80);
+    }
+
+    private static void blockSample(Path dir, StringBuilder html, TerrainColumns columns,
+                                    String id, String label, int x, int z, int span, boolean snow) throws IOException {
         int size = Math.min(512, span);
         var image = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
         var topology = WorldTopology.standard();
@@ -349,6 +381,10 @@ final class TectonicWorldAtlas {
                         : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4 : c.boulder() > 0 ? 0x777c71
                         : c.biome() == TerrainModel.Biome.PLATEAU ? (75 + tone) << 16 | (68 + tone) << 8 | (38 + tone)
                         : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
+                if (snow && c.snowLayers() > 0) {
+                    int tint = 165 + 10 * c.snowLayers();
+                    rgb = tint << 16 | tint << 8 | Math.min(255, tint + 8);
+                }
                 image.setRGB(dx, dz, rgb);
             }
         }
@@ -357,7 +393,7 @@ final class TectonicWorldAtlas {
         html.append("<h2>").append(label).append("</h2><p>图心 X=").append(topology.center(x))
                 .append(", Z=").append(topology.center(z)).append(" · 图宽 ").append(span).append(" 格</p>");
         var center = columns.sample(x, z);
-        int landing = Math.max(center.ground(), center.water()) + 2;
+        int landing = Math.max(center.ground() + (center.snowLayers() > 0 ? 1 : 0), center.water()) + 2;
         html.append("<p><code>/tp @s ").append(topology.center(x)).append(' ').append(landing)
                 .append(' ').append(topology.center(z)).append("</code></p><img src=\"").append(name)
                 .append("\" alt=\"").append(label).append("\">");

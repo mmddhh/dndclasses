@@ -16,7 +16,7 @@ public final class TerrainColumns {
 
     public record Column(int ground, int water, boolean river, TerrainModel.Biome biome,
                          double groundTemperature, double waterTemperature, boolean bank, int caveCover,
-                         boolean alpineIce, int boulder) {
+                         boolean alpineIce, int boulder, int snowLayers) {
     }
 
     private static final class Cache {
@@ -151,11 +151,13 @@ public final class TerrainColumns {
         }
         double lowland = model.temperature(x, z, SEA_LEVEL);
         double temperature = snowTemperature(lowland, fault ? biomeGround : ground);
+        int snow = 0;
         boolean ice = false;
-        if (alpine && !bank && !fault && ground >= 195) {
-            boolean gully = basin - shaped < -0.35;
-            temperature += gully ? -1.4 : 1.3;
-            ice = gully && temperature < -4.0;
+        if (temperature < 1 && water < ground && !bank && !fault && boulder == 0) {
+            var snowCover = mountains.snowCover(x, z, temperature, snapshot);
+            snow = snowCover.layers();
+            ice = alpine && ground >= 195 && snowCover.ice();
+            if (ice) snow = 0;
         }
         double humidity = !sample.ocean() && !lake && !sample.river()
                 ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
@@ -167,7 +169,7 @@ public final class TerrainColumns {
                 : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
         return new Column(ground, water, sample.river(), biome, temperature,
                 water > ground ? snowTemperature(lowland, water) : 0, bank,
-                bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder);
+                bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder, snow);
     }
 
     private Column sample(int x, int z, Cache local) {
@@ -186,7 +188,7 @@ public final class TerrainColumns {
         }
         TerrainModel.Biome biome = resolver.biomeAt(x, z, ground);
         return new Column(ground, water, river, biome, model.temperature(x, z, ground),
-                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false, 0);
+                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false, 0, -1);
     }
 
     private static double snowTemperature(double seaTemperature, int y) {

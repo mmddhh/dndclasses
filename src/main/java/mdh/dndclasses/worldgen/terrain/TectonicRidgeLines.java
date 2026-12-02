@@ -10,7 +10,7 @@ import java.util.Map;
 final class TectonicRidgeLines {
     private static final int[] X = {0, 1, 1, 1, 0, -1, -1, -1};
     private static final int[] Z = {-1, -1, 0, 1, 1, 1, 0, -1};
-    private static final int REACH = 80;
+    private static final int REACH = 192;
     private final Map<Integer, List<Segment>> buckets = new HashMap<>();
     private final int side;
     private final WorldTopology topology;
@@ -187,11 +187,14 @@ final class TectonicRidgeLines {
             if (squared >= REACH * REACH) continue;
             double run = Math.sqrt(squared);
             closest = Math.min(closest, run);
-            // Sharper at the crest, less steep toward the flanks. Envelope of continuous
-            // faces: changing the winning segment cannot open a discontinuous trench.
-            double fall = 1.8 * Math.min(12, run) + TectonicMountains.FACE * Math.max(0, run - 12);
-            double blend = Math.min(1, (REACH - run) / 16);
-            relief = Math.max(relief, (s.a + t * (s.b - s.a) - fall) * blend);
+            double peak = s.a + t * (s.b - s.a);
+            double width = 20 + peak / TectonicMountains.FACE;
+            double across = run / width;
+            if (across < 1) {
+                // Pointed crest, with the same face easing continuously into the foot.
+                double foot = 1 - across;
+                relief = Math.max(relief, peak * foot * foot * (1 + across));
+            }
         }
         return new Profile(relief, closest);
     }

@@ -130,23 +130,25 @@ final class TectonicFaultLines {
         for (int i = 1; i < n; i++) stations[i] = stations[i - 1] + guide[i].distance(guide[i - 1]);
         double total = stations[n - 1];
         if (total < 88) return;
-        int pieces = Math.max(closed ? 4 : 2, (int) Math.ceil(total / JOINT_SPACING));
-        Point[] center = new Point[pieces + 1];
-        center[0] = guide[0];
-        center[pieces] = guide[n - 1];
+        var knots = new ArrayList<Point>();
+        knots.add(guide[0]);
         int salt = path.get(0) * 31 + path.get(n - 1);
-        for (int i = 1, edge = 1; i < pieces; i++) {
-            double at = total / pieces * (i + 0.17 * joint(salt + i * 11));
+        double spacing = Math.min(JOINT_SPACING, total / (closed ? 5 : 2.8));
+        double at = spacing * (0.6 + 0.28 * joint(salt));
+        for (int i = 1, edge = 1; at < total - spacing * 0.40; i++) {
             while (stations[edge] <= at) edge++;
             Point a = guide[edge - 1], b = guide[edge];
             double t = (at - stations[edge - 1]) / (stations[edge] - stations[edge - 1]);
             Point before = guide[Math.max(0, edge - 2)], after = guide[Math.min(n - 1, edge + 1)];
             double run = before.distance(after);
-            double turn = Math.copySign(Math.min(36, total / pieces * (0.22 + 0.11 * joint(salt + i * 7))),
-                    ((i + salt) & 1) == 0 ? 1 : -1);
+            double turn = Math.min(38, spacing * 0.33) * joint(salt + i * 7);
             Point point = new Point(mix(a.x, b.x, t), mix(a.z, b.z, t));
-            center[i] = run < 1 ? point : point.offset((before.z - after.z) * turn / run, (after.x - before.x) * turn / run);
+            knots.add(run < 1 ? point : point.offset((before.z - after.z) * turn / run, (after.x - before.x) * turn / run));
+            at += spacing * (1 + 0.50 * joint(salt + i * 11));
         }
+        knots.add(guide[n - 1]);
+        Point[] center = knots.toArray(Point[]::new);
+        int pieces = center.length - 1;
 
         double[] lengths = new double[pieces + 1];
         for (int i = 1; i <= pieces; i++) lengths[i] = lengths[i - 1] + center[i].distance(center[i - 1]);
@@ -248,7 +250,7 @@ final class TectonicFaultLines {
             double tip = a * s.tipA + b * s.tipB + c * s.tipC;
             // Keep a narrow but rasterizable deep floor when the center cuts diagonally.
             double flank = Math.min(1, Math.max(0, (1 - edge) / 0.82));
-            double depth = tip * flank * (1.65 - 0.65 * flank);
+            double depth = tip * flank * (1.35 - 0.35 * flank);
             best = Math.max(best, Math.min(1, depth));
         }
         return best;

@@ -35,7 +35,12 @@ public final class TectonicSnapshot {
     private static final int[] SIDE_X = {-1, 1, 0, 0};
     private static final int[] SIDE_Z = {0, 0, -1, 1};
 
-    public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank, double buffer) {}
+    public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank,
+                         double buffer, double surfaceHeight) {
+        Sample(int ground, int water, boolean river, boolean ocean, boolean bank, double buffer) {
+            this(ground, water, river, ocean, bank, buffer, ground);
+        }
+    }
 
     int gridSide() { return topology.gridSize(); }
     float elevation(int cell) { return height[cell]; }
@@ -284,15 +289,16 @@ public final class TectonicSnapshot {
         return surface[cell] == 2 && fill[cell] >= 100 ? fill[cell] : DRY;
     }
 
-    double alpineBasinWall(int x, int z, int ground) {
+    double alpineBasinWall(int x, int z, double ground) {
         int side = topology.gridSize(), cell = (z >> 5) * side + (x >> 5);
         if (!shoreIndex[cell]) return 0;
         double weight = 0;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int stage = alpineLakeLevel(neighbor(side, cell, dx, dz));
             if (stage == DRY || ground <= stage + 8) continue;
-            double r = Math.max(Math.abs((x & 31) - 16 - 32 * dx), Math.abs((z & 31) - 16 - 32 * dz));
-            weight = Math.max(weight, clamp((48 - r) / 16) * clamp((ground - stage - 8) / 26.0));
+            double u = (x & 31) - 16 - 32 * dx, v = (z & 31) - 16 - 32 * dz;
+            double t = clamp((48 * 48 - u * u - v * v) / (48 * 48 - 24 * 24));
+            weight = Math.max(weight, t * t * (3 - 2 * t) * clamp((ground - stage - 8) / 26.0));
         }
         return weight;
     }
@@ -304,7 +310,8 @@ public final class TectonicSnapshot {
     public Sample sample(int x, int z) {
         int wx = topology.wrap(x), wz = topology.wrap(z);
         long baseline = baseline(wx, wz);
-        int ground = (int) baseline;
+        double baseHeight = Float.intBitsToFloat((int) baseline);
+        int ground = (int) Math.round(baseHeight);
         int basin = (int) (baseline >> 32);
         if (basin == 1) return new Sample(ground, SEA, false, true, ground >= SEA - 5, 0);
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
@@ -366,12 +373,21 @@ public final class TectonicSnapshot {
             }
         }
         if (shore) shaped = Math.max(shaped, shoreStage);
+        double surfaceHeight = shaped;
+        if (!shore && edge > BANK_WIDTH) {
+            surfaceHeight = baseHeight;
+            if (stage != DRY && edge < 28) {
+                double t = clamp((edge - 1) / 27);
+                surfaceHeight = stage + 1 + Math.max(0, baseHeight - stage - 1) * t * t * (3 - 2 * t);
+                if (baseHeight <= stage) surfaceHeight = lerp(stage + 1, baseHeight, clamp((edge - BANK_WIDTH) / 24));
+            }
+        }
         return new Sample(shaped, DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
-                : clamp((edge - BANK_WIDTH) / 26));
+                : clamp((edge - BANK_WIDTH) / 26), surfaceHeight);
     }
 
     int naturalGround(int x, int z) {
-        return (int) baseline(topology.wrap(x), topology.wrap(z));
+        return Math.round(Float.intBitsToFloat((int) baseline(topology.wrap(x), topology.wrap(z))));
     }
 
     double continuousGround(int x, int z) {
@@ -394,13 +410,13 @@ public final class TectonicSnapshot {
         int east = col + 1 == side ? 0 : col + 1, south = row + side == height.length ? 0 : row + side;
         int a = row + col, b = row + east, c = south + col, d = south + east;
         double tx = (ax & 31) * INV_CELL, tz = (az & 31) * INV_CELL;
-        int ground = level(interpolate(height[a], height[b], height[c], height[d], tx, tz));
+        double ground = Math.max(-60, Math.min(440, SEA + interpolate(height[a], height[b], height[c], height[d], tx, tz)));
         int kind = 0;
         boolean coast = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d] == 1;
         if (coast) {
             double roughness = shoreNoise(x, z) * 0.40;
             if (interpolate(coast(a), coast(b), coast(c), coast(d), tx, tz) + roughness < 0) {
-                return (1L << 32) | (Math.min(ground, SEA - 1) & 0xffffffffL);
+                return packBaseline(1, Math.min(ground, SEA - 1));
             }
             ground = Math.max(ground, SEA);
         }
@@ -419,16 +435,20 @@ public final class TectonicSnapshot {
                     // Do not let the underlying relief punch holes or ridges into the shelf.
                     double depth = 1 + margin * 12;
                     double deep = clamp((total - 0.76) / 0.24);
-                    ground = Math.max(-63, (int) Math.round(stage - lerp(depth,
-                            Math.max(depth, stage - ground), deep * deep)));
+                    ground = Math.max(-63, Math.round(stage - lerp(depth,
+                            Math.max(depth, stage - Math.round(ground)), deep * deep)));
                 } else if (total >= 0.20) {
                     double dry = clamp(-margin / 0.28);
                     double blend = dry * dry * (3 - 2 * dry);
-                    ground = (int) Math.round(lerp(stage, Math.max(stage, ground), blend));
+                    ground = lerp(stage, Math.max(stage, ground), blend);
                 }
             }
         }
-        return ((long) kind << 32) | (ground & 0xffffffffL);
+        return packBaseline(kind, ground);
+    }
+
+    private static long packBaseline(int kind, double ground) {
+        return ((long) kind << 32) | Integer.toUnsignedLong(Float.floatToRawIntBits((float) ground));
     }
 
     private static double clamp(double t) { return Math.min(1, Math.max(0, t)); }

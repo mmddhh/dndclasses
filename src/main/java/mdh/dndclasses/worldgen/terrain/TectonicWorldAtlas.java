@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v15-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v16-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -153,15 +153,19 @@ final class TectonicWorldAtlas {
         }
         if (hills >= 0) uplandSample(dir, html, columns, "hills", "丘陵草甸", hills, side);
         if (plateau >= 0) uplandSample(dir, html, columns, "plateau", "开阔高原", plateau, side);
+        caveSample(dir, html, columns, map);
         if (ridge >= 0) {
             int x = ridge % side * 32 + 16, z = ridge / side * 32 + 16;
             blockSample(dir, html, columns, "ridge", "高山山脊", x, z);
             profile(html, columns, x, z, 1, 0, 320, "东西截面");
             profile(html, columns, x, z, 0, 1, 320, "南北截面");
+            stages(dir, html, columns, "ridge", x, z, 224);
         }
-        if (snowGully >= 0) blockSample(dir, html, columns, "snow-gully", "高山雪槽",
-                snowGully % side * 32 + 16, snowGully / side * 32 + 16);
-        else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
+        if (snowGully >= 0) {
+            int x = snowGully % side * 32 + 16, z = snowGully / side * 32 + 16;
+            blockSample(dir, html, columns, "snow-gully", "高山雪槽", x, z);
+            stages(dir, html, columns, "snow-gully", x, z, 112);
+        } else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
         int basin = -1, basinY = 99;
         for (int i = 0; i < side * side; i++) {
             int stage = map.alpineLakeLevel(i);
@@ -171,9 +175,11 @@ final class TectonicWorldAtlas {
             basinY = stage;
             basin = i;
         }
-        if (basin >= 0) blockSample(dir, html, columns, "basin", "既有高山湖盆",
-                basin % side * 32 + 16, basin / side * 32 + 16);
-        else html.append("<p>此快照未找到符合高山湖条件的既有湖盆。</p>");
+        if (basin >= 0) {
+            int x = basin % side * 32 + 16, z = basin / side * 32 + 16;
+            blockSample(dir, html, columns, "basin", "既有高山湖盆", x, z);
+            stages(dir, html, columns, "basin", x, z, 112);
+        } else html.append("<p>此快照未找到符合高山湖条件的既有湖盆。</p>");
         var view = map.faultView();
         if (view != null) {
             int span = Math.max(224, view.size());
@@ -192,7 +198,16 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, east ? 1 : 0, east ? 0 : 1, 42, "裂谷截面");
             break;
         }
-        Files.writeString(dir.resolve("blocks.html"), html.append("</html>").toString());
+        Files.writeString(dir.resolve("blocks.html"), html.append("""
+                <script>
+                  document.addEventListener('change', e => {
+                    const line = e.target.dataset.line;
+                    if (line === undefined) return;
+                    e.target.closest('.stages').querySelector('[data-profile="' + line + '"]')
+                      .style.display = e.target.checked ? '' : 'none';
+                  });
+                </script></html>
+                """).toString());
     }
 
     private static int plateauNeighbors(TectonicSnapshot map, int x, int z, int side) {
@@ -212,6 +227,77 @@ final class TectonicWorldAtlas {
         int x = cell % side * 32 + 16, z = cell / side * 32 + 16;
         blockSample(dir, html, columns, id, name, x, z, 448);
         profile(html, columns, x, z, 1, 0, 224, name + "东西截面");
+        stages(dir, html, columns, id, x, z, 224);
+    }
+
+    private static void caveSample(Path dir, StringBuilder html, TerrainColumns columns,
+                                   TectonicSnapshot map) throws IOException {
+        int period = WorldTopology.DEFAULT_SIDE;
+        for (int i = 1; i <= 24_000; i++) {
+            int x = i * 1031 % period, z = i * 2767 % period;
+            double base = map.continuousGround(x, z);
+            if (base < 102 || base > 160) continue;
+            var s = columns.surfaceStages(x, z);
+            if (s.basin() - s.cave() < 2) continue;
+            blockSample(dir, html, columns, "cave", "地表洞口过渡", x, z, 96);
+            stages(dir, html, columns, "cave", x, z, 48);
+            return;
+        }
+        html.append("<p>本次抽样未找到下切达到两格的地表洞口。</p>");
+    }
+
+    private static void stages(Path dir, StringBuilder html, TerrainColumns columns, String id,
+                               int x, int z, int radius) throws IOException {
+        String[] labels = {"板块底面", "塑形坡面", "岩壁纹理后", "湖盆过渡后", "洞口处理后", "连续地表", "方块地表"};
+        String[] colors = {"#e4b675", "#8ed39b", "#e59eca", "#aea7fc", "#ed8768", "#87c9f5", "#ffffff"};
+        int width = 2 * radius + 1;
+        var csv = new StringBuilder("x,z,original,shaped,textured,basin,cave,continuous,blocks\n");
+        var topology = WorldTopology.standard();
+        html.append("<h3>分层剖面</h3><p>从左到右为东西或南北方向。纵轴为地表高度，可单独显示每一步。</p>");
+        for (int axis = 0; axis < 2; axis++) {
+            double[][] lines = new double[labels.length][width];
+            double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < width; i++) {
+                int px = x + (axis == 0 ? i - radius : 0), pz = z + (axis == 1 ? i - radius : 0);
+                var s = columns.surfaceStages(px, pz);
+                double[] values = {s.original(), s.shaped(), s.textured(), s.basin(), s.cave(), s.finalSurface(), s.blocks()};
+                csv.append(topology.center(px)).append(',').append(topology.center(pz));
+                for (int k = 0; k < values.length; k++) {
+                    double value = values[k];
+                    lines[k][i] = value;
+                    low = Math.min(low, value);
+                    high = Math.max(high, value);
+                    csv.append(',').append(Math.round(value * 1000) / 1000.0);
+                }
+                csv.append('\n');
+            }
+            int min = (int) Math.floor(low) - 1, max = (int) Math.ceil(high) + 1;
+            html.append("<div class=\"stages\"><p>").append(axis == 0 ? "东西" : "南北")
+                    .append(" · Y=").append(min).append("–").append(max).append("</p>");
+            for (int k = 0; k < labels.length; k++) {
+                html.append("<label style=\"color:").append(colors[k])
+                        .append("\"><input type=\"checkbox\" data-line=\"").append(k)
+                        .append(k == 0 || k == 1 || k == 6 ? "\" checked>" : "\">").append(labels[k]).append("</label> ");
+            }
+            html.append("<svg style=\"display:block;width:min(760px,100%);height:180px;background:#192830\" viewBox=\"0 0 ")
+                    .append(width - 1).append(" 180\" preserveAspectRatio=\"none\">");
+            for (int k = 0; k < labels.length; k++) {
+                html.append("<polyline data-profile=\"").append(k).append("\"")
+                        .append(k == 0 || k == 1 || k == 6 ? "" : " style=\"display:none\"")
+                        .append(" fill=\"none\" vector-effect=\"non-scaling-stroke\" stroke=\"")
+                        .append(colors[k]).append("\" points=\"");
+                for (int i = 0; i < width; i++) {
+                    int level = (int) Math.round(18000 * (max - lines[k][i]) / (max - min));
+                    html.append(i).append(',').append(level / 100.0).append(' ');
+                    if (k == 6 && i + 1 < width) html.append(i + 1).append(',').append(level / 100.0).append(' ');
+                }
+                html.append("\"/>");
+            }
+            html.append("</svg></div>");
+        }
+        String file = "surface-" + id + ".csv";
+        Files.writeString(dir.resolve(file), csv);
+        html.append("<p><a href=\"").append(file).append("\">下载逐格高度 CSV</a></p>");
     }
 
     private static void profile(StringBuilder html, TerrainColumns columns, int x, int z,

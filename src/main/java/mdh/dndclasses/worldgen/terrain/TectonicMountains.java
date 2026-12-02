@@ -53,10 +53,12 @@ final class TectonicMountains {
         }
     }
 
-    int elevation(int x, int z, double original, TectonicSnapshot map) {
+    record Slope(double height, double textureWeight) {}
+
+    Slope mountainSlope(int x, int z, double original, TectonicSnapshot map) {
         double base = Math.min(original, WHITE + TectonicSnapshot.SEA);
         double mask = Math.max(0, original - WHITE - TectonicSnapshot.SEA);
-        if (mask == 0) return (int) Math.round(base);
+        if (mask == 0) return new Slope(base, 0);
         double d = field(distance, x, z) / 10, width = field(support, x, z) / 10;
         double inward = Math.max(0, d - 0.5) * 32;
         if (mask < 2.0) {
@@ -70,26 +72,31 @@ final class TectonicMountains {
         double apron = FACE * inward;
         double waist = halfWidth > 0 ? inward / halfWidth : 0;
         var ridge = ridges.profile(x, z);
-        double flank = Math.min(apron, Math.max(0, waist) * crestHeight * 0.40);
-        double relief = Math.min(apron, Math.max(flank, ridge.relief()));
-        double texture = Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)) * Math.min(1, apron / 20);
-        return (int) Math.round(base + relief + texture * rockTexture(x, z));
+        double flank = Math.max(0, waist) * crestHeight * 0.40;
+        double awayFromCrest = fade(Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)));
+        // Ease the joins on the flanks; keep the crest and the outer height limit intact.
+        double join = 6 * awayFromCrest * Math.min(1, apron / 24);
+        double face = smoothMax(flank, ridge.relief(), join);
+        double relief = Math.max(0, -smoothMax(-apron, -face, join));
+        return new Slope(base + relief, awayFromCrest * Math.min(1, relief / 20));
     }
 
-    double uplandRelief(int x, int z, double base) {
+    private static double smoothMax(double a, double b, double radius) {
+        double value = Math.max(a, b);
+        if (radius <= 0) return value;
+        double overlap = Math.max(0, radius - Math.abs(a - b));
+        return value + overlap * overlap / (4 * radius);
+    }
+
+    double uplandElevation(int x, int z, double base) {
         if (base >= PLATEAU_START) {
             double intoPlateau = (base - PLATEAU_START) / 10;
             double blend = fade(1 - Math.abs(intoPlateau * 2 - 1));
-            double ripple = 3 * noise(x, z, 560) + 1.5 * noise(x, z, 280);
-            return blend * ripple + shelf(base) - base;
+            return shelf(base) + blend * 3 * noise(x, z, 560);
         }
         double blend = fade(Math.min(1, (base - HILL_START) / 12))
                 * fade(Math.min(1, (PLATEAU_START - base) / 16));
-        // Long grass-covered shoulders and gentler intervening valleys.
-        int along = Math.floorMod(x + z, WorldTopology.DEFAULT_SIDE);
-        int across = Math.floorMod(z - x, WorldTopology.DEFAULT_SIDE);
-        double hillside = blend * (22 * noise(along, across, 280, 140) + 6 * noise(x, z, 112));
-        return hillside + shelf(base) - base;
+        return shelf(base) + blend * 22 * noise(x, z, 280);
     }
 
     private static double shelf(double base) {
@@ -104,20 +111,27 @@ final class TectonicMountains {
         return base + t * t * (26 - 23 * t);
     }
 
-    // Shear the Cartesian noise lattice to create longer faces and narrow rock grooves.
-    private double rockTexture(int x, int z) {
-        int period = WorldTopology.DEFAULT_SIDE;
-        int a = Math.floorMod(x + z, period), b = Math.floorMod(z - x, period);
-        return 5 * noise(a, b, 56) + 2 * noise(Math.floorMod(a * 3, period), b, 28);
+    double rockTexture(int x, int z, Slope slope, TectonicSnapshot map) {
+        if (slope.textureWeight == 0) return 0;
+        double gx = (slopeHeight(x + 8, z, map) - slope.height) / 8;
+        double gz = (slopeHeight(x, z + 8, map) - slope.height) / 8;
+        double steep = Math.hypot(gx, gz);
+        if (steep < 0.04) return 0;
+        // Average one noise field along the fall line of the already shaped face.
+        // The world coordinates stay fixed, so changing slope cannot rotate a separate lattice into view.
+        double reach = 22 / (steep + 0.18);
+        double dx = gx * reach, dz = gz * reach;
+        double along = noise(x - dx, z - dz, 56) + noise(x + dx, z + dz, 56);
+        return (2.2 * noise(x, z, 56) + 1.1 * along) * slope.textureWeight
+                * fade(Math.min(1, steep / 0.35)) / (1 + steep * 0.5);
     }
 
-    boolean snowGully(int x, int z) {
-        return rockTexture(x, z) < -0.5;
-    }
-
-    int basinDetail(int x, int z, double wall) {
-        // Break up enclosing walls, leave their lowest outlet and shoreline alone.
-        return (int) Math.round(wall * (7 + rockTexture(x, z) * 1.4));
+    private double slopeHeight(int x, int z, TectonicSnapshot map) {
+        x = Math.floorMod(x, WorldTopology.DEFAULT_SIDE);
+        z = Math.floorMod(z, WorldTopology.DEFAULT_SIDE);
+        double original = map.continuousGround(x, z);
+        return original > MOUNTAIN_START ? mountainSlope(x, z, original, map).height
+                : original >= HILL_START ? uplandElevation(x, z, original) : original;
     }
 
     private double field(short[] f, int x, int z) {
@@ -130,15 +144,13 @@ final class TectonicMountains {
     }
 
     // Gradient Perlin on a Cartesian lattice; the world period is an integer number of cells.
-    private double noise(int x, int z, int spacing) {
-        return noise(x, z, spacing, spacing);
-    }
-
-    private double noise(int x, int z, int spacingX, int spacingZ) {
-        int a = x / spacingX, b = z / spacingZ;
-        double u = (x % spacingX) / (double) spacingX, v = (z % spacingZ) / (double) spacingZ;
-        int east = (a + 1) % (WorldTopology.DEFAULT_SIDE / spacingX);
-        int south = (b + 1) % (WorldTopology.DEFAULT_SIDE / spacingZ);
+    private double noise(double x, double z, int spacing) {
+        int period = WorldTopology.DEFAULT_SIDE / spacing;
+        double sx = x / spacing, sz = z / spacing;
+        int ix = (int) Math.floor(sx), iz = (int) Math.floor(sz);
+        int a = Math.floorMod(ix, period), b = Math.floorMod(iz, period);
+        double u = sx - ix, v = sz - iz;
+        int east = (a + 1) % period, south = (b + 1) % period;
         return mix(mix(dot(a, b, u, v), dot(east, b, u - 1, v), fade(u)),
                 mix(dot(a, south, u, v - 1), dot(east, south, u - 1, v - 1), fade(u)), fade(v));
     }

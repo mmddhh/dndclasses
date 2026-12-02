@@ -134,8 +134,8 @@ public final class TerrainDensity {
         return y < 48 && gradient3(x, y * 1.4D, z, 720, 0x6C2FA747L) > 0.62D;
     }
 
-    boolean caveMouth(int x, int z) {
-        return gradient2(x, z, 673, 0x24E775BDL) > 0.60D;
+    double caveMouthWeight(int x, int z) {
+        return smoothstep(0.60, 0.77, gradient2(x, z, 673, 0x24E775BDL));
     }
 
     public TerrainLandform landform() {

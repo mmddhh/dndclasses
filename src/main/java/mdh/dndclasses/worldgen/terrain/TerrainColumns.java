@@ -66,79 +66,112 @@ public final class TerrainColumns {
         return local.columns.computeIfAbsent(key(wx, wz), ignored -> sample(wx, wz, local));
     }
 
-    private Column sample(int x, int z, Cache local) {
-        if (snapshot != null) {
-            var sample = snapshot.sample(x, z);
-            int ground = sample.ground(), water = sample.water();
-            boolean lake = water > ground && !sample.ocean() && !sample.river();
-            int biomeGround = ground;
-            int boulder = 0;
-            TerrainModel.Biome upland = null;
-            boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
-            if (water < ground && !bank) {
-                var features = details.at(x, z);
-                double original = ground >= TectonicMountains.HILL_START - 1
-                        ? snapshot.continuousGround(x, z) : ground;
-                if (original > TectonicMountains.MOUNTAIN_START) {
-                    int replacement = mountains.elevation(x, z, original, snapshot);
-                    ground += (int) Math.round((replacement - ground) * sample.buffer());
-                    alpine = true;
-                    upland = TerrainModel.Biome.MOUNTAINS;
-                } else if (original >= TectonicMountains.HILL_START) {
-                    ground += (int) Math.round(mountains.uplandRelief(x, z, original) * sample.buffer());
-                    upland = original >= TectonicMountains.PLATEAU_START
-                            ? TerrainModel.Biome.PLATEAU : TerrainModel.Biome.HILLS;
+    record SurfaceStages(double original, double shaped, double textured, double basin,
+                         double cave, double finalSurface, int blocks) {}
+
+    SurfaceStages surfaceStages(int x, int z) {
+        int wx = TOPOLOGY.wrap(x), wz = TOPOLOGY.wrap(z);
+        double[] stages = new double[5];
+        var column = tectonicColumn(wx, wz, stages);
+        return new SurfaceStages(snapshot.continuousGround(wx, wz), stages[0], stages[1], stages[2],
+                stages[3], stages[4], column.ground());
+    }
+
+    private Column tectonicColumn(int x, int z, double[] stages) {
+        var sample = snapshot.sample(x, z);
+        double surface = sample.surfaceHeight();
+        int water = sample.water();
+        boolean lake = water > sample.ground() && !sample.ocean() && !sample.river();
+        double biomeSurface = surface;
+        double shaped = surface, textured = surface, basin = surface, cave = surface;
+        double texture = 0;
+        int boulder = 0;
+        TerrainModel.Biome upland = null;
+        boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
+        if (water < surface && !bank) {
+            var features = details.at(x, z);
+            double original = surface >= TectonicMountains.HILL_START - 1
+                    ? snapshot.continuousGround(x, z) : surface;
+            if (original > TectonicMountains.MOUNTAIN_START) {
+                var slope = mountains.mountainSlope(x, z, original, snapshot);
+                surface += (slope.height() - surface) * sample.buffer();
+                texture = mountains.rockTexture(x, z, slope, snapshot) * sample.buffer();
+                alpine = true;
+                upland = TerrainModel.Biome.MOUNTAINS;
+            } else if (original >= TectonicMountains.HILL_START) {
+                surface += (mountains.uplandElevation(x, z, original) - original) * sample.buffer();
+                upland = original >= TectonicMountains.PLATEAU_START
+                        ? TerrainModel.Biome.PLATEAU : TerrainModel.Biome.HILLS;
+            }
+            shaped = surface;
+            textured = shaped + texture;
+            // Fade the existing detail toward the lake instead of building a second rim.
+            double wall = texture == 0 ? 0 : snapshot.alpineBasinWall(x, z, shaped);
+            surface = basin = shaped + texture * (1 - wall);
+            biomeSurface = surface;
+            double rift = sample.buffer() > 0 ? snapshot.riftWeight(x, z) * sample.buffer() : 0;
+            int stone = features.boulder() == null ? 0 : features.boulder().relief(x, z);
+            if (!alpine && rift == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
+                double blend = density.caveMouthWeight(x, z);
+                if (blend > 0 && !snapshot.nearSurfaceWater(x, z)) {
+                    int top = (int) Math.round(surface), floor = top;
+                    while (floor > top - 12 && density.isCave(x, floor, z)) floor--;
+                    double t = Math.min(1, (surface - SEA_LEVEL - 32) / 8);
+                    double opening = blend * t * t * (3 - 2 * t);
+                    surface -= (top - floor) * opening;
+                    mouth = floor < top && opening >= 0.95;
                 }
-                double wall = snapshot.alpineBasinWall(x, z, ground);
-                if (wall > 0) ground += mountains.basinDetail(x, z, wall);
-                biomeGround = ground;
+            }
+            cave = surface;
+            if (features.pond() != null) {
+                var pond = features.pond();
+                int depth = pond.depth(x, z);
+                if (depth != 0) {
+                    water = pond.water();
+                    surface = Math.min(surface, water - depth);
+                    bank = true;
+                } else if (pond.distance(x, z) < 1.4) bank = true;
+            }
+            if (!bank && rift > 0) {
                 if (features.pond() != null) {
-                    var pond = features.pond();
-                    int depth = pond.depth(x, z);
-                    if (depth != 0) {
-                        water = pond.water();
-                        ground = Math.min(ground, water - depth);
-                        bank = true;
-                    } else if (pond.distance(x, z) < 1.4) bank = true;
+                    rift *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
                 }
-                if (!bank && sample.buffer() > 0) {
-                    double rift = snapshot.riftWeight(x, z) * sample.buffer();
-                    if (features.pond() != null) {
-                        rift *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
-                    }
-                    ground += (int) Math.round((TectonicSnapshot.RIFT_FLOOR - ground) * rift);
-                    fault = rift > 0;
-                }
-                if (!bank && !fault && !alpine && features.boulder() != null) {
-                    boulder = features.boulder().relief(x, z);
-                    ground += boulder;
-                }
-                mouth = !bank && !fault && !alpine && boulder == 0 && ground >= SEA_LEVEL + 32 && density.caveMouth(x, z);
-                if (mouth && !snapshot.nearSurfaceWater(x, z)) {
-                    int limit = ground - 12;
-                    while (ground > limit && density.isCave(x, ground, z)) ground--;
-                }
+                surface += (TectonicSnapshot.RIFT_FLOOR - surface) * rift;
+                fault = rift > 0;
             }
-            double lowland = model.temperature(x, z, SEA_LEVEL);
-            double temperature = snowTemperature(lowland, fault ? biomeGround : ground);
-            boolean ice = false;
-            if (alpine && !bank && !fault && ground >= 195) {
-                boolean gully = mountains.snowGully(x, z);
-                temperature += gully ? -1.4 : 1.3;
-                ice = gully && temperature < -4.0;
+            if (!bank && !fault && !alpine) {
+                boulder = stone;
+                surface += boulder;
             }
-            double humidity = !sample.ocean() && !lake && !sample.river()
-                    ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
-            TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
-                    : lake || sample.river() ? TerrainModel.Biome.RIVER
-                    : upland != null ? upland
-                    : lowland <= -2.5 ? TerrainModel.Biome.TUNDRA
-                    : lowland > 17 && humidity < 0.32 ? TerrainModel.Biome.DESERT
-                    : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
-            return new Column(ground, water, sample.river(), biome, temperature,
-                    water > ground ? snowTemperature(lowland, water) : 0, bank,
-                    bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder);
         }
+        int ground = (int) Math.round(surface), biomeGround = (int) Math.round(biomeSurface);
+        if (stages != null) {
+            stages[0] = shaped; stages[1] = textured; stages[2] = basin;
+            stages[3] = cave; stages[4] = surface;
+        }
+        double lowland = model.temperature(x, z, SEA_LEVEL);
+        double temperature = snowTemperature(lowland, fault ? biomeGround : ground);
+        boolean ice = false;
+        if (alpine && !bank && !fault && ground >= 195) {
+            boolean gully = basin - shaped < -0.35;
+            temperature += gully ? -1.4 : 1.3;
+            ice = gully && temperature < -4.0;
+        }
+        double humidity = !sample.ocean() && !lake && !sample.river()
+                ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
+        TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
+                : lake || sample.river() ? TerrainModel.Biome.RIVER
+                : upland != null ? upland
+                : lowland <= -2.5 ? TerrainModel.Biome.TUNDRA
+                : lowland > 17 && humidity < 0.32 ? TerrainModel.Biome.DESERT
+                : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
+        return new Column(ground, water, sample.river(), biome, temperature,
+                water > ground ? snowTemperature(lowland, water) : 0, bank,
+                bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder);
+    }
+
+    private Column sample(int x, int z, Cache local) {
+        if (snapshot != null) return tectonicColumn(x, z, null);
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;
         RegionalHydrology.Hit hit = RegionalHydrology.hit(x, z, seed, ground);

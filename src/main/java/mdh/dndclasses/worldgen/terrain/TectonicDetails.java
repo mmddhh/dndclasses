@@ -88,7 +88,7 @@ final class TectonicDetails {
                 int px = x + dx, pz = z + dz;
                 var sample = map.sample(px, pz);
                 if (sample.buffer() < 0.98 || sample.bank() || sample.water() >= sample.ground()
-                        || Math.abs(sample.ground() - base) > 5 || map.riftWeight(px, pz) > 0
+                        || Math.abs(sample.ground() - base) > 5 || map.chasmWeight(px, pz) > 0
                         || map.continuousGround(px, pz) > TectonicMountains.MOUNTAIN_START) return null;
             }
         }

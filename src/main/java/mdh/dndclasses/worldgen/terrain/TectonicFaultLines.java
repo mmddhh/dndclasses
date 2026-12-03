@@ -7,11 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Traces divergent fault edges into angular cuts with independently shaped walls. */
+/** Separates regional extension basins from narrow chasms on local fractures. */
 final class TectonicFaultLines {
     private static final int CELL = 32;
     private static final int JOINT_SPACING = 128;
     private final Map<Integer, List<Triangle>> buckets = new HashMap<>();
+    private final Map<Integer, List<Graben>> grabens = new HashMap<>();
+    private static final int RIFT_BUCKET = 256;
+    private static final int RIFT_REACH = 224;
     private final int side, period;
     private record Point(double x, double z) {
         Point offset(double dx, double dz) { return new Point(x + dx, z + dz); }
@@ -22,10 +25,18 @@ final class TectonicFaultLines {
                             double inverseArea, double edgeA, double edgeB, double edgeC,
                             double tipA, double tipB, double tipC) {}
     record View(int x, int z, int size) {}
+    record Rift(double strength, double depth, int axisX, int axisZ, double nx, double nz) {
+        static final Rift NONE = new Rift(0, 0, 0, 0, 0, 0);
+    }
+    private record Graben(Point start, double dx, double dz, double length,
+                          double along, double total, int salt, boolean closed) {}
     private View longest;
+    private View longestRift;
     private double longestLength;
+    private double longestRiftLength;
 
     View view() { return longest; }
+    View riftView() { return longestRift; }
 
     TectonicFaultLines(byte[] faults, int side) {
         this.side = side;
@@ -130,6 +141,10 @@ final class TectonicFaultLines {
         for (int i = 1; i < n; i++) stations[i] = stations[i - 1] + guide[i].distance(guide[i - 1]);
         double total = stations[n - 1];
         if (total < 88) return;
+        if (total >= 720) {
+            basin(guide, stations, total, path.get(0), closed);
+            return;
+        }
         var knots = new ArrayList<Point>();
         knots.add(guide[0]);
         int salt = path.get(0) * 31 + path.get(n - 1);
@@ -186,6 +201,84 @@ final class TectonicFaultLines {
                     (int) Math.ceil(Math.max(maxX - minX, maxZ - minZ)) + 100);
         }
     }
+
+    private void basin(Point[] guide, double[] stations, double total, int salt, boolean closed) {
+        // Remove the 32-block stair pattern before building the much wider basin.
+        Point[] axis = guide.clone();
+        for (int i = 1; i < axis.length - 1; i++) {
+            double x = 0, z = 0;
+            int radius = Math.min(4, Math.min(i, axis.length - 1 - i));
+            for (int j = -radius; j <= radius; j++) {
+                int w = radius + 1 - Math.abs(j);
+                x += w * guide[i + j].x;
+                z += w * guide[i + j].z;
+            }
+            double count = (radius + 1) * (radius + 1);
+            axis[i] = new Point(x / count, z / count);
+        }
+        for (int i = 1; i < axis.length; i++) {
+            Point a = axis[i - 1], b = axis[i];
+            double length = a.distance(b);
+            if (length < 1) continue;
+            var face = new Graben(a, b.x - a.x, b.z - a.z, length, stations[i - 1], total, salt, closed);
+            for (int z = riftBucket(Math.min(a.z, b.z) - RIFT_REACH); z <= riftBucket(Math.max(a.z, b.z) + RIFT_REACH); z++) {
+                for (int x = riftBucket(Math.min(a.x, b.x) - RIFT_REACH); x <= riftBucket(Math.max(a.x, b.x) + RIFT_REACH); x++) {
+                    grabens.computeIfAbsent(riftKey(x, z), ignored -> new ArrayList<>()).add(face);
+                }
+            }
+        }
+        if (total > longestRiftLength) {
+            longestRiftLength = total;
+            double minX = axis[0].x, maxX = minX, minZ = axis[0].z, maxZ = minZ;
+            for (Point p : axis) {
+                minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+                minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+            }
+            longestRift = new View((int) Math.round((minX + maxX) / 2), (int) Math.round((minZ + maxZ) / 2),
+                    (int) Math.ceil(Math.max(maxX - minX, maxZ - minZ)) + 2 * RIFT_REACH);
+        }
+    }
+
+    Rift rift(int x, int z) {
+        var nearby = grabens.get(riftKey(riftBucket(x), riftBucket(z)));
+        if (nearby == null) return Rift.NONE;
+        Graben best = null;
+        double nearest = RIFT_REACH * RIFT_REACH, signed = 0, along = 0, projection = 0;
+        for (var g : nearby) {
+            double u = delta(g.start.x, x), v = delta(g.start.z, z);
+            double t = unit((u * g.dx + v * g.dz) / (g.length * g.length));
+            double ex = u - t * g.dx, ez = v - t * g.dz;
+            double distance = ex * ex + ez * ez;
+            if (distance >= nearest) continue;
+            nearest = distance;
+            best = g;
+            projection = t;
+            signed = Math.copySign(Math.sqrt(distance), g.dx * v - g.dz * u);
+            along = g.along + t * g.length;
+        }
+        if (best == null) return Rift.NONE;
+        double station = along / 560;
+        int band = (int) station;
+        double skew = mix(joint(best.salt + band * 31), joint(best.salt + (band + 1) * 31), ease(station - band));
+        double k = skew * Math.signum(signed);
+        double floor = 48 + 20 * k;
+        double shoulder = 85 + 54 * k;
+        double strength = ease(1 - (Math.abs(signed) - floor) / shoulder);
+        if (!best.closed) strength *= ease(Math.min(along, best.total - along) / 180);
+        // A gently tilted floor is deepest next to the steeper border fault.
+        return strength <= 0 ? Rift.NONE : new Rift(strength, 48 - 12 * skew * Math.max(-1, Math.min(1, signed / 48)),
+                (int) Math.round(best.start.x + projection * best.dx),
+                (int) Math.round(best.start.z + projection * best.dz), -best.dz / best.length, best.dx / best.length);
+    }
+
+    private int riftKey(int x, int z) {
+        int size = (period + RIFT_BUCKET - 1) / RIFT_BUCKET;
+        return Math.floorMod(z, size) * size + Math.floorMod(x, size);
+    }
+
+    private static int riftBucket(double position) { return (int) Math.floor(position / RIFT_BUCKET); }
+    private static double unit(double value) { return Math.max(0, Math.min(1, value)); }
+    private static double ease(double value) { double t = unit(value); return t * t * (3 - 2 * t); }
 
     private static Cut crossSection(Point p, Point before, Point after, double tip, int salt) {
         double incoming = p.distance(before), outgoing = p.distance(after);

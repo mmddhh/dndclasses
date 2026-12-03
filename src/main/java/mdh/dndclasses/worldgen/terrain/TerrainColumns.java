@@ -88,6 +88,7 @@ public final class TerrainColumns {
         int boulder = 0;
         TerrainModel.Biome upland = null;
         boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
+        boolean riftFloor = false;
         if (water < surface && !bank) {
             var features = details.at(x, z);
             double original = surface >= TectonicMountains.HILL_START - 1
@@ -109,9 +110,11 @@ public final class TerrainColumns {
             double wall = texture == 0 ? 0 : snapshot.alpineBasinWall(x, z, shaped);
             surface = basin = shaped + texture * (1 - wall);
             biomeSurface = surface;
-            double rift = sample.buffer() > 0 ? snapshot.riftWeight(x, z) * sample.buffer() : 0;
+            double chasm = sample.buffer() > 0 ? snapshot.chasmWeight(x, z) * sample.buffer() : 0;
+            var rift = snapshot.rift(x, z);
+            double riftBlend = rift.strength() > 0 ? rift.strength() * sample.buffer() * snapshot.riftWaterBuffer(x, z) : 0;
             int stone = features.boulder() == null ? 0 : features.boulder().relief(x, z);
-            if (!alpine && rift == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
+            if (!alpine && chasm == 0 && riftBlend == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
                 double blend = density.caveMouthWeight(x, z);
                 if (blend > 0 && !snapshot.nearSurfaceWater(x, z)) {
                     int top = (int) Math.round(surface), floor = top;
@@ -132,12 +135,19 @@ public final class TerrainColumns {
                     bank = true;
                 } else if (pond.distance(x, z) < 1.4) bank = true;
             }
-            if (!bank && rift > 0) {
+            if (!bank && riftBlend > 0) {
+                double floor = Math.max(SEA_LEVEL + 2, snapshot.continuousGround(rift.axisX(), rift.axisZ()) - rift.depth());
+                surface -= Math.max(0, surface - floor) * riftBlend;
+                biomeSurface = surface;
+                riftFloor = riftBlend > 0.5;
+                if (surface <= TectonicMountains.MOUNTAIN_START) alpine = false;
+            }
+            if (!bank && chasm > 0) {
                 if (features.pond() != null) {
-                    rift *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
+                    chasm *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
                 }
-                surface += (TectonicSnapshot.RIFT_FLOOR - surface) * rift;
-                fault = rift > 0;
+                surface -= Math.max(0, surface - TectonicSnapshot.CHASM_FLOOR) * chasm;
+                fault = chasm > 0;
             }
             if (!bank && !fault && !alpine) {
                 boulder = stone;
@@ -163,13 +173,22 @@ public final class TerrainColumns {
                 ? model.tectonicHumidity(x, z, biomeGround, snapshot) : 0;
         TerrainModel.Biome biome = sample.ocean() ? TerrainModel.Biome.OCEAN
                 : lake || sample.river() ? TerrainModel.Biome.RIVER
-                : upland != null ? upland
+                : upland != null && (!riftFloor || riftBiome(upland, ground)) ? upland
                 : lowland <= -2.5 ? TerrainModel.Biome.TUNDRA
                 : lowland > 17 && humidity < 0.32 ? TerrainModel.Biome.DESERT
                 : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
         return new Column(ground, water, sample.river(), biome, temperature,
                 water > ground ? snowTemperature(lowland, water) : 0, bank,
                 bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder, snow);
+    }
+
+    private static boolean riftBiome(TerrainModel.Biome biome, int ground) {
+        return switch (biome) {
+            case MOUNTAINS -> ground > TectonicMountains.MOUNTAIN_START;
+            case PLATEAU -> ground >= TectonicMountains.PLATEAU_START;
+            case HILLS -> ground >= TectonicMountains.HILL_START;
+            default -> true;
+        };
     }
 
     private Column sample(int x, int z, Cache local) {

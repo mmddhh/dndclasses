@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v17-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v18-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -200,24 +200,43 @@ final class TectonicWorldAtlas {
             blockSample(dir, html, columns, "basin", "既有高山湖盆", x, z);
             stages(dir, html, columns, "basin", x, z, 112);
         } else html.append("<p>此快照未找到符合高山湖条件的既有湖盆。</p>");
-        var view = map.faultView();
-        if (view != null) {
-            int span = Math.max(224, view.size());
-            blockSample(dir, html, columns, "fault-chain", "最长裂谷全段（含近水保护区）",
-                    view.x(), view.z(), span);
-        }
+        var riftView = map.riftView();
+        if (riftView != null) blockSample(dir, html, columns, "rift-region", "板块断陷裂谷 · 区域全景",
+                riftView.x(), riftView.z(), Math.max(448, riftView.size()));
+        var chasmView = map.faultView();
+        if (chasmView != null) blockSample(dir, html, columns, "chasm-region", "巨壑 · 全段走向",
+                chasmView.x(), chasmView.z(), Math.max(224, chasmView.size()));
+        int riftX = 0, riftZ = 0;
+        TectonicFaultLines.Rift bestRift = null;
+        boolean chasmFound = false;
         for (int i = 0; i < side * side; i++) {
             int flags = map.faults(i);
             if (flags == 0) continue;
             boolean east = (flags & 1) != 0;
             int x = (i % side * 32 + (east ? 32 : 16)) % WorldTopology.DEFAULT_SIDE;
             int z = (i / side * 32 + (east ? 16 : 32)) % WorldTopology.DEFAULT_SIDE;
-            var c = columns.sample(x, z);
-            if (c.ground() != TectonicSnapshot.RIFT_FLOOR || c.water() >= c.ground()) continue;
-            blockSample(dir, html, columns, "rift", "板块分离裂谷", x, z);
-            profile(html, columns, x, z, east ? 1 : 0, east ? 0 : 1, 42, "裂谷截面");
-            break;
+            var rift = map.rift(x, z);
+            if (bestRift == null && rift.strength() > 0.98 && map.riftWaterBuffer(x, z) > 0.98) {
+                var c = columns.sample(x, z);
+                if (!c.bank() && c.water() < c.ground() && map.continuousGround(x, z) - c.ground() >= 25) {
+                    bestRift = rift; riftX = x; riftZ = z;
+                }
+            }
+            if (!chasmFound && map.chasmWeight(x, z) >= 0.995) {
+                var c = columns.sample(x, z);
+                if (c.ground() == TectonicSnapshot.CHASM_FLOOR && c.water() < c.ground()) {
+                    blockSample(dir, html, columns, "chasm", "狭深巨壑", x, z);
+                    profile(html, columns, x, z, east ? 1 : 0, east ? 0 : 1, 42, "巨壑截面");
+                    chasmFound = true;
+                }
+            }
+            if (chasmFound && bestRift != null) break;
         }
+        if (bestRift != null) {
+            blockSample(dir, html, columns, "rift", "宽谷底与两侧断崖", riftX, riftZ, 448);
+            profile(html, columns, riftX, riftZ, bestRift.nx(), bestRift.nz(), 224, "断陷裂谷横剖面");
+        } else html.append("<p>未找到适合验收的陆上断陷裂谷。</p>");
+        if (!chasmFound) html.append("<p>未找到触及深板岩的巨壑验收点。</p>");
         Files.writeString(dir.resolve("blocks.html"), html.append("""
                 <script>
                   document.addEventListener('change', e => {

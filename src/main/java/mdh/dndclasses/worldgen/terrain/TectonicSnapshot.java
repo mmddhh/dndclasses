@@ -28,7 +28,7 @@ public final class TectonicSnapshot {
     private final short[] fill;
     private final byte[] faults;
     private final TectonicFaultLines faultLines;
-    static final int RIFT_FLOOR = -36;
+    static final int CHASM_FLOOR = -36;
     private final boolean[] shoreIndex;
     private static final int BANK_WIDTH = 4;
     private static final double INV_CELL = 1.0 / 32;
@@ -282,9 +282,24 @@ public final class TectonicSnapshot {
         return new TectonicSnapshot(topology, height, water, direction, width, surface, faults);
     }
 
-    double riftWeight(int x, int z) { return faultLines.weight(x, z); }
+    double chasmWeight(int x, int z) { return faultLines.weight(x, z); }
+    TectonicFaultLines.Rift rift(int x, int z) { return faultLines.rift(x, z); }
+
+    double riftWaterBuffer(int x, int z) {
+        int side = topology.gridSize(), cell = (z >> 5) * side + (x >> 5);
+        if (!shoreIndex[cell]) return 1;
+        double limit = 1;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (surface[neighbor(side, cell, dx, dz)] == 0) continue;
+            double distance = Math.hypot((x & 31) - 16 - dx * 32, (z & 31) - 16 - dz * 32);
+            double t = clamp((distance - 24) / 24);
+            limit = Math.min(limit, t * t * (3 - 2 * t));
+        }
+        return limit;
+    }
 
     TectonicFaultLines.View faultView() { return faultLines.view(); }
+    TectonicFaultLines.View riftView() { return faultLines.riftView(); }
 
     int alpineLakeLevel(int cell) {
         return surface[cell] == 2 && fill[cell] >= 100 ? fill[cell] : DRY;

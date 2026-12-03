@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v20-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v21-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -118,9 +118,8 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, 1, 0, 72, "湖岸横剖面");
         }
         if (mouth >= 0) {
-            int d = map.riverDirection(mouth), dx = TectonicSnapshot.riverDx(d), dz = TectonicSnapshot.riverDz(d);
-            int x = mouth % side * 32 + 16 + 16 * dx, z = mouth / side * 32 + 16 + 16 * dz;
-            blockSample(dir, html, columns, "mouth", "河口验收点", x, z);
+            var inlet = map.mouth(mouth);
+            blockSample(dir, html, columns, "mouth", "河口验收点", inlet.x(), inlet.z());
             double scale = 1 / Math.hypot(dx, dz);
             profile(html, columns, x, z, dx * scale, dz * scale, 72, "河口纵剖面");
         }

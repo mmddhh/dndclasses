@@ -25,7 +25,7 @@ public final class TectonicSnapshot {
     private final byte[] direction, width, surface;
     private final int[] riverIndex;
     private final byte[] incoming;
-    private final java.util.Map<Integer, Double> mouthEntry = new java.util.HashMap<>();
+    private final java.util.Map<Integer, Mouth> mouths = new java.util.HashMap<>();
     private final short[] fill;
     private final byte[] faults;
     private final TectonicFaultLines faultLines;
@@ -33,10 +33,15 @@ public final class TectonicSnapshot {
     private final boolean[] shoreIndex;
     private final TectonicLakeShores lakeShores;
     private static final int MOUTH_DEPTH = 3;
+    private static final double MOUTH_LANDING = 6, MOUTH_TAPER = 8;
     private static final int BANK_WIDTH = 4;
     private static final double INV_CELL = 1.0 / 32;
     private static final int[] SIDE_X = {-1, 1, 0, 0};
     private static final int[] SIDE_Z = {0, 0, -1, 1};
+
+    record Mouth(int x, int z, int basin, double entry) {}
+
+    Mouth mouth(int cell) { return mouths.get(cell); }
 
     public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank,
                          double buffer, double surfaceHeight, double riverClearance) {
@@ -85,14 +90,7 @@ public final class TectonicSnapshot {
         prepareFill(side);
         for (int i = 0; i < direction.length; i++) {
             if (riverMouth(i)) {
-                int x = i % side * 32 + 16, z = i / side * 32 + 16, d = direction[i];
-                for (int step = 0; step <= 32; step++) {
-                    long hit = baseline(topology.wrap(x + DX[d] * step), topology.wrap(z + DZ[d] * step));
-                    if (waterKind(hit) != 0) {
-                        mouthEntry.put(i, step / 32.0);
-                        break;
-                    }
-                }
+                mouths.put(i, findMouth(side, i));
             }
             int east = neighbor(side, i, 1, 0), south = neighbor(side, i, 0, 1);
             if (surface[i] != surface[east] || surface[i] != surface[south]) {
@@ -109,6 +107,27 @@ public final class TectonicSnapshot {
                 }
             }
         }
+    }
+
+    private Mouth findMouth(int side, int cell) {
+        int x = cell % side * 32 + 16, z = cell / side * 32 + 16, d = direction[cell];
+        int sx = DX[d], sz = DZ[d], j = neighbor(side, cell, sx, sz);
+        int from = incoming[cell] > 0 ? incoming[cell] - 1 : d;
+        int to = incoming[j] > 0 && direction[j] >= 0 ? direction[j] : d;
+        int basin = surface[j] == 1 ? 1 : 70 + fill[j];
+        // Walk the same Hermite curve that carves the river, starting in the receiving water.
+        // The first exit identifies the connected shoreline even if the curve clips an earlier inlet.
+        int shoreX = sx * 32, shoreZ = sz * 32;
+        for (int step = 63; step >= 0; step--) {
+            double t = step / 64.0, start = t * (1 - t) * (1 - t), end = -t * t * (1 - t);
+            double progress = 32 * ease(t);
+            int u = (int) Math.round(sx * progress + 12 * (start * (DX[from] + sx) + end * (DX[to] + sx)));
+            int v = (int) Math.round(sz * progress + 12 * (start * (DZ[from] + sz) + end * (DZ[to] + sz)));
+            if (waterKind(baseline(topology.wrap(x + u), topology.wrap(z + v))) != basin) break;
+            shoreX = u;
+            shoreZ = v;
+        }
+        return new Mouth(x + shoreX, z + shoreZ, basin, (shoreX * sx + shoreZ * sz) / (double) (sx * sx + sz * sz));
     }
 
     private void prepareFill(int side) {
@@ -348,7 +367,8 @@ public final class TectonicSnapshot {
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
         int stage = DRY, depth = 0;
         double edge = 32;
-        double mouthBlend = 0, mouthCore = 0;
+        double mouthCarve = 0;
+        boolean deepApproach = false;
         for (int candidates = riverIndex[nearest]; candidates != 0; candidates &= candidates - 1) {
             int bit = Integer.numberOfTrailingZeros(candidates);
             int dx = bit % 5 - 2, dz = bit / 5 - 2;
@@ -381,37 +401,32 @@ public final class TectonicSnapshot {
             double radius = lerp(channelWidth(i, width[i]), channelWidth(j, endWidth), t * t * (3 - 2 * t));
             double squared = ex * ex + ez * ez;
             double distance = Math.sqrt(squared) - radius;
+            if (distance <= 0 && surface[i] == 0 && surface[j] != 0) {
+                Mouth mouth = mouths.get(i);
+                double along = (rx * sx + rz * sz) / (double) (sx * sx + sz * sz) - mouth.entry;
+                double core = ease(clamp((1 - squared / (radius * radius)) / 0.55));
+                if (basin == mouth.basin) {
+                    // Keep the core submerged beyond the shore, then fade back to the natural shelf.
+                    double taper = 1 - ease(clamp((along - MOUTH_LANDING) / MOUTH_TAPER));
+                    mouthCarve = Math.max(mouthCarve, core * taper);
+                } else if (basin == 0 && Math.abs(along) <= MOUTH_LANDING && core >= 0.75) {
+                    deepApproach = true;
+                }
+            }
             if (distance >= edge) continue;
             edge = distance;
             stage = (int) Math.round(lerp(fill[i], fill[j], t));
             depth = 1 + (int) Math.round(Math.max(0, 1 - squared / (radius * radius)) * (2 + radius * 0.45));
-            mouthBlend = 0;
-            mouthCore = 0;
-            if (surface[i] == 0 && surface[j] != 0) {
-                double entry = mouthEntry.getOrDefault(i, 0.5);
-                // Use distance along the reach, not the nearest curve parameter (which clamps at its ends).
-                double along = (rx * sx + rz * sz) * INV_CELL / (sx * sx + sz * sz);
-                double transition = clamp((along - entry) / 0.46);
-                mouthBlend = 1 - ease(transition);
-                mouthCore = ease(clamp((1 - squared / (radius * radius)) / 0.65));
-            }
         }
         if (basin != 0) {
             int wet = basin == 1 ? SEA : basin - 70;
             int bed = Math.min(ground, wet - 1);
-            if (edge <= 0 && mouthBlend > 0) {
-                // Fan into the receiving shelf; don't leave a channel-shaped trench after entry.
-                double shelfDepth = wet - bed;
-                double targetDepth = Math.max(MOUTH_DEPTH, Math.min(depth, shelfDepth + 1.5));
-                double extra = Math.max(0, targetDepth - shelfDepth) * mouthCore;
-                double carvedDepth = shelfDepth + extra * mouthBlend;
-                if (mouthCore >= 0.75 && mouthBlend >= 0.5) carvedDepth = Math.max(MOUTH_DEPTH, carvedDepth);
-                bed = Math.max(-63, wet - (int) Math.round(carvedDepth));
-            }
+            int extra = (int) Math.round(Math.max(0, MOUTH_DEPTH - (wet - bed)) * mouthCarve);
+            bed = Math.max(-63, bed - extra);
             return new Sample(bed, wet, false, basin == 1, basin != 1 || bed >= wet - 5, 0);
         }
         if (edge <= 0) {
-            if (mouthBlend > 0 && mouthCore >= 0.75) depth = Math.max(MOUTH_DEPTH, depth);
+            if (deepApproach) depth = Math.max(MOUTH_DEPTH, depth);
             return new Sample(Math.max(-63, stage - depth), stage, true, false, true, 0);
         }
         int shoreStage = shoreIndex[nearest] ? shoreStage(wx, wz) : DRY;

@@ -153,6 +153,10 @@ public final class TerrainColumns {
                 surface += boulder;
             }
         }
+        if (water < surface && sample.riverClearance() > 0) {
+            surface = snapshot.lakeShoreElevation(x, z, surface, sample.riverClearance());
+            biomeSurface = surface;
+        }
         int ground = (int) Math.round(surface), biomeGround = (int) Math.round(biomeSurface);
         if (stages != null) {
             stages[0] = shaped; stages[1] = textured; stages[2] = basin;

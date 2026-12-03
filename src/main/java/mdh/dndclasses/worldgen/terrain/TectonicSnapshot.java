@@ -31,15 +31,17 @@ public final class TectonicSnapshot {
     private final TectonicFaultLines faultLines;
     static final int CHASM_FLOOR = -36;
     private final boolean[] shoreIndex;
+    private final TectonicLakeShores lakeShores;
+    private static final int MOUTH_DEPTH = 3;
     private static final int BANK_WIDTH = 4;
     private static final double INV_CELL = 1.0 / 32;
     private static final int[] SIDE_X = {-1, 1, 0, 0};
     private static final int[] SIDE_Z = {0, 0, -1, 1};
 
     public record Sample(int ground, int water, boolean river, boolean ocean, boolean bank,
-                         double buffer, double surfaceHeight) {
+                         double buffer, double surfaceHeight, double riverClearance) {
         Sample(int ground, int water, boolean river, boolean ocean, boolean bank, double buffer) {
-            this(ground, water, river, ocean, bank, buffer, ground);
+            this(ground, water, river, ocean, bank, buffer, ground, 0);
         }
     }
 
@@ -73,6 +75,7 @@ public final class TectonicSnapshot {
         incoming = new byte[height.length];
         fill = water.clone();
         shoreIndex = new boolean[height.length];
+        lakeShores = new TectonicLakeShores(topology);
         for (int i = 0; i < direction.length; i++) {
             int d = direction[i];
             if (d < 0) continue;
@@ -131,7 +134,9 @@ public final class TectonicSnapshot {
                     }
                 }
             }
-            for (int at = 0; at < end; at++) fill[queue[at]] = (short) Math.max(-59, stage);
+            int lakeStage = Math.max(-59, stage);
+            for (int at = 0; at < end; at++) fill[queue[at]] = (short) lakeStage;
+            lakeShores.add(queue, end, lakeStage, water[start], height, surface);
         }
         int count = 0;
         for (int i = 0; i < height.length; i++) {
@@ -397,14 +402,16 @@ public final class TectonicSnapshot {
             if (edge <= 0 && mouthBlend > 0) {
                 // Fan into the receiving shelf; don't leave a channel-shaped trench after entry.
                 double shelfDepth = wet - bed;
-                double extra = Math.min(1.5, Math.max(0, depth - shelfDepth)) * mouthCore;
+                double targetDepth = Math.max(MOUTH_DEPTH, Math.min(depth, shelfDepth + 1.5));
+                double extra = Math.max(0, targetDepth - shelfDepth) * mouthCore;
                 double carvedDepth = shelfDepth + extra * mouthBlend;
-                if (mouthCore >= 0.85 && mouthBlend >= 0.5) carvedDepth = Math.max(2, carvedDepth);
+                if (mouthCore >= 0.75 && mouthBlend >= 0.5) carvedDepth = Math.max(MOUTH_DEPTH, carvedDepth);
                 bed = Math.max(-63, wet - (int) Math.round(carvedDepth));
             }
             return new Sample(bed, wet, false, basin == 1, basin != 1 || bed >= wet - 5, 0);
         }
         if (edge <= 0) {
+            if (mouthBlend > 0 && mouthCore >= 0.75) depth = Math.max(MOUTH_DEPTH, depth);
             return new Sample(Math.max(-63, stage - depth), stage, true, false, true, 0);
         }
         int shoreStage = shoreIndex[nearest] ? shoreStage(wx, wz) : DRY;
@@ -419,7 +426,8 @@ public final class TectonicSnapshot {
         // High bits carry the same shoreline blend used for the physical shore profile.
         double landBlend = (baseline >>> 48) / 65535.0;
         return new Sample((int) Math.round(surfaceHeight), DRY, false, false, edge <= BANK_WIDTH || shore,
-                Math.min(landBlend, clamp((edge - BANK_WIDTH) / 26)), surfaceHeight);
+                Math.min(landBlend, clamp((edge - BANK_WIDTH) / 26)), surfaceHeight,
+                ease(clamp((edge - BANK_WIDTH) / 12)));
     }
 
     private double riverOffset(int cell, boolean east) {
@@ -437,6 +445,12 @@ public final class TectonicSnapshot {
     int naturalGround(int x, int z) {
         return Math.round(Float.intBitsToFloat((int) baseline(topology.wrap(x), topology.wrap(z))));
     }
+
+    double lakeShoreElevation(int x, int z, double ground, double riverProtection) {
+        return lakeShores.elevation(x, z, ground, riverProtection);
+    }
+
+    java.util.List<TectonicLakeShores.Volcano> volcanicLakes() { return lakeShores.volcanoes(); }
 
     double continuousGround(int x, int z) {
         int ax = topology.wrap(x - 16), az = topology.wrap(z - 16);

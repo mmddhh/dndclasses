@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v19-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v20-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -104,6 +104,14 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, -dz * scale, dx * scale, 22, "河道横截面");
         }
         if (lake >= 0) blockSample(dir, html, columns, "lake", "湖岸", lake % side * 32 + 16, lake / side * 32 + 16);
+        var volcanicLakes = map.volcanicLakes();
+        if (!volcanicLakes.isEmpty()) {
+            var volcano = volcanicLakes.get(0);
+            blockSample(dir, html, columns, "volcanic-lake", "死火山湖", volcano.x(), volcano.z(), 448);
+            profile(html, columns, volcano.x(), volcano.z(), 1, 0, 208, "火山口与外坡横剖面");
+        } else {
+            html.append("<p>该种子未找到高于周围地形的内陆湖泊。</p>");
+        }
         if (shore >= 0) {
             int x = shore % side * 32 + 32, z = shore / side * 32 + 16;
             blockSample(dir, html, columns, "lake-edge", "湖岸横剖面验收点", x, z);

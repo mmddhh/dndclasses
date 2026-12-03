@@ -119,7 +119,9 @@ final class TectonicWorldAtlas {
         }
         if (mouth >= 0) {
             var inlet = map.mouth(mouth);
-            blockSample(dir, html, columns, "mouth", "河口验收点", inlet.x(), inlet.z());
+            int x = inlet.x(), z = inlet.z(), d = map.riverDirection(mouth);
+            int dx = TectonicSnapshot.riverDx(d), dz = TectonicSnapshot.riverDz(d);
+            blockSample(dir, html, columns, "mouth", "河口验收点", x, z);
             double scale = 1 / Math.hypot(dx, dz);
             profile(html, columns, x, z, dx * scale, dz * scale, 72, "河口纵剖面");
         }

@@ -89,13 +89,12 @@ public final class TerrainColumns {
         TerrainModel.Biome upland = null;
         boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
         boolean riftFloor = false;
-        if (water < surface && !bank) {
-            var features = details.at(x, z);
-            double original = surface >= TectonicMountains.HILL_START - 1
-                    ? snapshot.continuousGround(x, z) : surface;
+        if (water < surface && (!bank || sample.buffer() > 0)) {
+            var features = bank ? null : details.at(x, z);
+            double original = snapshot.continuousGround(x, z);
             if (original > TectonicMountains.MOUNTAIN_START) {
                 var slope = mountains.mountainSlope(x, z, original, snapshot);
-                surface += (slope.height() - surface) * sample.buffer();
+                surface += (slope.height() - original) * sample.buffer();
                 texture = mountains.rockTexture(x, z, slope, snapshot) * sample.buffer();
                 alpine = true;
                 upland = TerrainModel.Biome.MOUNTAINS;
@@ -113,8 +112,8 @@ public final class TerrainColumns {
             double chasm = sample.buffer() > 0 ? snapshot.chasmWeight(x, z) * sample.buffer() : 0;
             var rift = snapshot.rift(x, z);
             double riftBlend = rift.strength() > 0 ? rift.strength() * sample.buffer() * snapshot.riftWaterBuffer(x, z) : 0;
-            int stone = features.boulder() == null ? 0 : features.boulder().relief(x, z);
-            if (!alpine && chasm == 0 && riftBlend == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
+            int stone = features == null || features.boulder() == null ? 0 : features.boulder().relief(x, z);
+            if (!bank && !alpine && chasm == 0 && riftBlend == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
                 double blend = density.caveMouthWeight(x, z);
                 if (blend > 0 && !snapshot.nearSurfaceWater(x, z)) {
                     int top = (int) Math.round(surface), floor = top;
@@ -126,7 +125,7 @@ public final class TerrainColumns {
                 }
             }
             cave = surface;
-            if (features.pond() != null) {
+            if (features != null && features.pond() != null) {
                 var pond = features.pond();
                 int depth = pond.depth(x, z);
                 if (depth != 0) {
@@ -160,11 +159,11 @@ public final class TerrainColumns {
             stages[3] = cave; stages[4] = surface;
         }
         double lowland = model.temperature(x, z, SEA_LEVEL);
-        double temperature = snowTemperature(lowland, fault ? biomeGround : ground);
+        double temperature = snowTemperature(lowland, fault ? biomeSurface : surface);
         int snow = 0;
         boolean ice = false;
-        if (temperature < 1 && water < ground && !bank && !fault && boulder == 0) {
-            var snowCover = mountains.snowCover(x, z, temperature, snapshot);
+        if (temperature < 1.8 && water < ground && !bank && !fault && boulder == 0) {
+            var snowCover = mountains.snowCover(x, z, temperature, alpine, snapshot);
             snow = snowCover.layers();
             ice = alpine && ground >= 195 && snowCover.ice();
             if (ice) snow = 0;
@@ -210,7 +209,7 @@ public final class TerrainColumns {
                 water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false, 0, -1);
     }
 
-    private static double snowTemperature(double seaTemperature, int y) {
+    private static double snowTemperature(double seaTemperature, double y) {
         // Low elevations use regional climate. The alpine lapse rate begins above the foothills.
         return seaTemperature + 2.5 - Math.max(0, y - SEA_LEVEL - 36) * 0.083;
     }

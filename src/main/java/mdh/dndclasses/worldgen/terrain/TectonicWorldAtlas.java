@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v18-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v19-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -181,6 +181,11 @@ final class TectonicWorldAtlas {
             stages(dir, html, columns, "snow-gully", x, z, 112);
         } else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
         if (seed == 4978040436583928044L) {
+            blockSample(dir, html, columns, "shore-wall", "截图湖岸复测 · 原挡墙", 26407, 2208, 112);
+            profile(html, columns, 26407, 2208, 0, 1, 56, "原挡墙南北剖面");
+            blockSample(dir, html, columns, "shore-cliff", "截图湖岸复测 · 原陡坎", 26559, 2561, 112);
+            profile(html, columns, 26559, 2561, 0, 1, 56, "原陡坎南北剖面");
+            snowComparison(dir, html, columns, "f3-hills-snow", "截图丘陵雪线", 25017, 2617);
             snowComparison(dir, html, columns, "f3-crest", "F3 山脊复测", -11920, -4942);
             snowComparison(dir, html, columns, "f3-snow", "F3 雪坡复测", -15023, 267);
         } else if (ridge >= 0) {
@@ -365,6 +370,8 @@ final class TectonicWorldAtlas {
                 int wet = c.water() - c.ground();
                 html.append("<rect width=\"1\" x=\"").append(i).append("\" y=\"").append(height - ground - wet)
                         .append("\" height=\"").append(wet).append("\" fill=\"#39c7ee\"/>");
+                if (c.waterTemperature() <= 0) html.append("<rect width=\"1\" height=\"1\" x=\"")
+                        .append(i).append("\" y=\"").append(height - ground - wet).append("\" fill=\"#b6d9f4\"/>");
             }
         }
         html.append("</svg>");

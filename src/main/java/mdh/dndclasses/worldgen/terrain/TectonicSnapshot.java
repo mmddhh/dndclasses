@@ -25,6 +25,7 @@ public final class TectonicSnapshot {
     private final byte[] direction, width, surface;
     private final int[] riverIndex;
     private final byte[] incoming;
+    private final java.util.Map<Integer, Double> mouthEntry = new java.util.HashMap<>();
     private final short[] fill;
     private final byte[] faults;
     private final TectonicFaultLines faultLines;
@@ -80,6 +81,16 @@ public final class TectonicSnapshot {
         }
         prepareFill(side);
         for (int i = 0; i < direction.length; i++) {
+            if (riverMouth(i)) {
+                int x = i % side * 32 + 16, z = i / side * 32 + 16, d = direction[i];
+                for (int step = 0; step <= 32; step++) {
+                    long hit = baseline(topology.wrap(x + DX[d] * step), topology.wrap(z + DZ[d] * step));
+                    if (waterKind(hit) != 0) {
+                        mouthEntry.put(i, step / 32.0);
+                        break;
+                    }
+                }
+            }
             int east = neighbor(side, i, 1, 0), south = neighbor(side, i, 0, 1);
             if (surface[i] != surface[east] || surface[i] != surface[south]) {
                 for (int z = -1; z <= 1; z++) {
@@ -328,10 +339,11 @@ public final class TectonicSnapshot {
         long baseline = baseline(wx, wz);
         double baseHeight = Float.intBitsToFloat((int) baseline);
         int ground = (int) Math.round(baseHeight);
-        int basin = (int) (baseline >> 32);
+        int basin = waterKind(baseline);
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
         int stage = DRY, depth = 0;
         double edge = 32;
+        double mouthBlend = 0, mouthCore = 0;
         for (int candidates = riverIndex[nearest]; candidates != 0; candidates &= candidates - 1) {
             int bit = Integer.numberOfTrailingZeros(candidates);
             int dx = bit % 5 - 2, dz = bit / 5 - 2;
@@ -368,11 +380,28 @@ public final class TectonicSnapshot {
             edge = distance;
             stage = (int) Math.round(lerp(fill[i], fill[j], t));
             depth = 1 + (int) Math.round(Math.max(0, 1 - squared / (radius * radius)) * (2 + radius * 0.45));
+            mouthBlend = 0;
+            mouthCore = 0;
+            if (surface[i] == 0 && surface[j] != 0) {
+                double entry = mouthEntry.getOrDefault(i, 0.5);
+                // Use distance along the reach, not the nearest curve parameter (which clamps at its ends).
+                double along = (rx * sx + rz * sz) * INV_CELL / (sx * sx + sz * sz);
+                double transition = clamp((along - entry) / 0.46);
+                mouthBlend = 1 - ease(transition);
+                mouthCore = ease(clamp((1 - squared / (radius * radius)) / 0.65));
+            }
         }
         if (basin != 0) {
             int wet = basin == 1 ? SEA : basin - 70;
             int bed = Math.min(ground, wet - 1);
-            if (edge <= 0) bed = Math.min(bed, Math.max(-63, wet - depth));
+            if (edge <= 0 && mouthBlend > 0) {
+                // Fan into the receiving shelf; don't leave a channel-shaped trench after entry.
+                double shelfDepth = wet - bed;
+                double extra = Math.min(1.5, Math.max(0, depth - shelfDepth)) * mouthCore;
+                double carvedDepth = shelfDepth + extra * mouthBlend;
+                if (mouthCore >= 0.85 && mouthBlend >= 0.5) carvedDepth = Math.max(2, carvedDepth);
+                bed = Math.max(-63, wet - (int) Math.round(carvedDepth));
+            }
             return new Sample(bed, wet, false, basin == 1, basin != 1 || bed >= wet - 5, 0);
         }
         if (edge <= 0) {
@@ -387,8 +416,10 @@ public final class TectonicSnapshot {
             if (edge <= 1.5) surfaceHeight = Math.max(stage, surfaceHeight);
         }
         if (shore && stage == DRY) surfaceHeight = baseHeight;
-        return new Sample((int) Math.round(surfaceHeight), DRY, false, false, edge <= BANK_WIDTH || shore, shore ? 0
-                : clamp((edge - BANK_WIDTH) / 26), surfaceHeight);
+        // High bits carry the same shoreline blend used for the physical shore profile.
+        double landBlend = (baseline >>> 48) / 65535.0;
+        return new Sample((int) Math.round(surfaceHeight), DRY, false, false, edge <= BANK_WIDTH || shore,
+                Math.min(landBlend, clamp((edge - BANK_WIDTH) / 26)), surfaceHeight);
     }
 
     private double riverOffset(int cell, boolean east) {
@@ -429,6 +460,7 @@ public final class TectonicSnapshot {
         double tx = (ax & 31) * INV_CELL, tz = (az & 31) * INV_CELL;
         double ground = Math.max(-60, Math.min(440, SEA + interpolate(height[a], height[b], height[c], height[d], tx, tz)));
         int kind = 0;
+        double landBlend = 1;
         boolean coast = surface[a] == 1 || surface[b] == 1 || surface[c] == 1 || surface[d] == 1;
         if (coast) {
             double roughness = shoreNoise(x, z, 32) * 0.75;
@@ -436,7 +468,8 @@ public final class TectonicSnapshot {
             if (margin < 0) {
                 return packBaseline(1, Math.min(ground, SEA - 1));
             }
-            ground = lerp(SEA, Math.max(ground, SEA), clamp(margin / 12));
+            landBlend = ease(clamp(margin / 12));
+            ground = lerp(SEA, Math.max(ground, SEA), landBlend);
         }
         if (surface[a] == 2 || surface[b] == 2 || surface[c] == 2 || surface[d] == 2) {
             double w0 = (1 - tx) * (1 - tz), w1 = tx * (1 - tz), w2 = (1 - tx) * tz, w3 = tx * tz;
@@ -446,8 +479,9 @@ public final class TectonicSnapshot {
             if (total > 0) {
                 int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
                 int stage = fill[dominant];
-                double margin = total - 0.48 + 0.18 * shoreNoise(x, z, 64)
-                        - 0.25 * clamp((ground - stage) / 24);
+                double threshold = 0.48 - 0.18 * shoreNoise(x, z, 64)
+                        + 0.25 * clamp((ground - stage) / 24);
+                double margin = total - threshold;
                 if (margin > 0) {
                     kind = 70 + stage;
                     // One signed contour defines both the waterline and a monotone shelf.
@@ -456,20 +490,22 @@ public final class TectonicSnapshot {
                     double deep = clamp((total - 0.76) / 0.24);
                     ground = Math.max(-63, Math.round(stage - lerp(depth,
                             Math.max(depth, stage - Math.round(ground)), deep * deep)));
-                } else if (margin > -0.55) {
-                    double dry = clamp(-margin / 0.55);
-                    double blend = dry * dry * (3 - 2 * dry);
+                } else {
+                    double blend = ease(1 - total / threshold);
                     ground = lerp(stage, ground, blend);
-                    if (margin > -0.10) ground = Math.max(stage, ground);
+                    landBlend = Math.min(landBlend, blend);
                 }
             }
         }
-        return packBaseline(kind, ground);
+        return packBaseline(kind, ground) | (Math.round(65535 * landBlend) << 48);
     }
 
     private static long packBaseline(int kind, double ground) {
         return ((long) kind << 32) | Integer.toUnsignedLong(Float.floatToRawIntBits((float) ground));
     }
+
+    private static int waterKind(long baseline) { return (int) ((baseline >>> 32) & 0xffff); }
+    private static double ease(double t) { return t * t * (3 - 2 * t); }
 
     private static double clamp(double t) { return Math.min(1, Math.max(0, t)); }
 
@@ -477,8 +513,8 @@ public final class TectonicSnapshot {
         int stage = DRY;
         for (int d = 0; d < SIDE_X.length; d++) {
             for (int distance = 1; distance <= BANK_WIDTH; distance++) {
-                int kind = (int) (baseline(topology.wrap(x + SIDE_X[d] * distance),
-                        topology.wrap(z + SIDE_Z[d] * distance)) >> 32);
+                int kind = waterKind(baseline(topology.wrap(x + SIDE_X[d] * distance),
+                        topology.wrap(z + SIDE_Z[d] * distance)));
                 if (kind == 0) continue;
                 stage = Math.max(stage, kind == 1 ? SEA : kind - 70);
                 break;

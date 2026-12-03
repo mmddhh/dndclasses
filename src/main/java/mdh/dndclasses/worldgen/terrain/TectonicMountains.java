@@ -113,16 +113,18 @@ final class TectonicMountains {
 
     record SnowCover(int layers, boolean ice) {}
 
-    SnowCover snowCover(int x, int z, double temperature, TectonicSnapshot map) {
+    SnowCover snowCover(int x, int z, double temperature, boolean alpine, TectonicSnapshot map) {
+        // A single seeded Perlin field drives both the snowline and the layer count.
+        double amount = clamp((0.75 - temperature + 2.4 * noise(x + 391, z - 223, 280)) / 6);
+        if (!alpine || amount <= 0) return new SnowCover((int) Math.round(8 * amount), false);
         double center = slopeHeight(x, z, map);
-        double west = slopeHeight(x - 6, z, map), east = slopeHeight(x + 6, z, map);
-        double north = slopeHeight(x, z - 6, map), south = slopeHeight(x, z + 6, map);
-        double steep = Math.hypot(east - west, south - north) / 12;
+        double west = slopeHeight(x - 12, z, map), east = slopeHeight(x + 12, z, map);
+        double north = slopeHeight(x, z - 12, map), south = slopeHeight(x, z + 12, map);
+        double steep = Math.hypot(east - west, south - north) / 24;
         double hollow = (west + east + north + south) / 4 - center;
-        double exposure = Math.min(2, Math.max(-2, hollow)) * 0.8;
-        double climate = (-temperature + exposure + 2 * noise(x, z, 112)) / 7;
-        double retention = fade(clamp((1.25 - steep) / 1.05));
-        int layers = (int) Math.round(8 * clamp(climate) * retention);
+        double retention = 1 - 0.66 * fade(clamp((steep - 0.45) / 1.15));
+        retention *= 1 - fade(clamp((steep - 1.65) / 0.75));
+        int layers = (int) Math.round(8 * amount * retention);
         // A flat cross-section trough can hold ice. A single negative texture value cannot.
         boolean ice = temperature <= -8 && steep < 0.30 && hollow > 1.6
                 && Math.max(Math.min(west, east), Math.min(north, south)) > center + 2;

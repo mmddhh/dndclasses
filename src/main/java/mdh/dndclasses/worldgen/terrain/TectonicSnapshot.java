@@ -27,6 +27,7 @@ public final class TectonicSnapshot {
     private final byte[] incoming;
     private final java.util.Map<Integer, Mouth> mouths = new java.util.HashMap<>();
     private final short[] fill;
+    private final short[] riverStage;
     private final byte[] faults;
     private final TectonicFaultLines faultLines;
     static final int CHASM_FLOOR = -36;
@@ -39,7 +40,7 @@ public final class TectonicSnapshot {
     private static final int[] SIDE_X = {-1, 1, 0, 0};
     private static final int[] SIDE_Z = {0, 0, -1, 1};
 
-    record Mouth(int x, int z, int basin, double entry) {}
+    record Mouth(int x, int z, int basin, double entry, boolean outlet) {}
 
     Mouth mouth(int cell) { return mouths.get(cell); }
 
@@ -79,6 +80,7 @@ public final class TectonicSnapshot {
         riverIndex = new int[height.length];
         incoming = new byte[height.length];
         fill = water.clone();
+        riverStage = new short[height.length];
         shoreIndex = new boolean[height.length];
         lakeShores = new TectonicLakeShores(topology);
         for (int i = 0; i < direction.length; i++) {
@@ -89,8 +91,8 @@ public final class TectonicSnapshot {
         }
         prepareFill(side);
         for (int i = 0; i < direction.length; i++) {
-            if (riverMouth(i)) {
-                mouths.put(i, findMouth(side, i));
+            if (riverMouth(i) || lakeOutlet(side, i)) {
+                mouths.put(i, findMouth(side, i, surface[i] == 2));
             }
             int east = neighbor(side, i, 1, 0), south = neighbor(side, i, 0, 1);
             if (surface[i] != surface[east] || surface[i] != surface[south]) {
@@ -109,25 +111,31 @@ public final class TectonicSnapshot {
         }
     }
 
-    private Mouth findMouth(int side, int cell) {
+    private boolean lakeOutlet(int side, int cell) {
+        int d = direction[cell];
+        return surface[cell] == 2 && d >= 0 && surface[neighbor(side, cell, DX[d], DZ[d])] == 0;
+    }
+
+    private Mouth findMouth(int side, int cell, boolean outlet) {
         int x = cell % side * 32 + 16, z = cell / side * 32 + 16, d = direction[cell];
         int sx = DX[d], sz = DZ[d], j = neighbor(side, cell, sx, sz);
         int from = incoming[cell] > 0 ? incoming[cell] - 1 : d;
         int to = incoming[j] > 0 && direction[j] >= 0 ? direction[j] : d;
-        int basin = surface[j] == 1 ? 1 : 70 + fill[j];
-        // Walk the same Hermite curve that carves the river, starting in the receiving water.
-        // The first exit identifies the connected shoreline even if the curve clips an earlier inlet.
-        int shoreX = sx * 32, shoreZ = sz * 32;
-        for (int step = 63; step >= 0; step--) {
+        int basin = outlet ? 70 + fill[cell] : surface[j] == 1 ? 1 : 70 + fill[j];
+        // Walk from the body of water along the same curve used by the channel.
+        int shoreX = outlet ? 0 : sx * 32, shoreZ = outlet ? 0 : sz * 32;
+        double endX = sx * 32 + riverOffset(j, true), endZ = sz * 32 + riverOffset(j, false);
+        for (int k = 1; k <= 64; k++) {
+            int step = outlet ? k : 64 - k;
             double t = step / 64.0, start = t * (1 - t) * (1 - t), end = -t * t * (1 - t);
-            double progress = 32 * ease(t);
-            int u = (int) Math.round(sx * progress + 12 * (start * (DX[from] + sx) + end * (DX[to] + sx)));
-            int v = (int) Math.round(sz * progress + 12 * (start * (DZ[from] + sz) + end * (DZ[to] + sz)));
+            int u = (int) Math.round(endX * ease(t) + 12 * (start * (DX[from] + sx) + end * (DX[to] + sx)));
+            int v = (int) Math.round(endZ * ease(t) + 12 * (start * (DZ[from] + sz) + end * (DZ[to] + sz)));
             if (waterKind(baseline(topology.wrap(x + u), topology.wrap(z + v))) != basin) break;
             shoreX = u;
             shoreZ = v;
         }
-        return new Mouth(x + shoreX, z + shoreZ, basin, (shoreX * sx + shoreZ * sz) / (double) (sx * sx + sz * sz));
+        return new Mouth(x + shoreX, z + shoreZ, basin,
+                (shoreX * sx + shoreZ * sz) / (double) (sx * sx + sz * sz), outlet);
     }
 
     private void prepareFill(int side) {
@@ -160,17 +168,49 @@ public final class TectonicSnapshot {
         int count = 0;
         for (int i = 0; i < height.length; i++) {
             if (surface[i] != 0 || direction[i] < 0) queue[count++] = i;
-            if (surface[i] == 0) fill[i] = (short) Math.max(-59, level(height[i]) - 3);
+            riverStage[i] = (short) (16 * (surface[i] != 0 ? fill[i] : Math.max(-59, level(height[i]) - 3)));
         }
         for (int at = 0; at < count; at++) {
             int j = queue[at];
             for (int d = 0; d < DX.length; d++) {
                 int i = neighbor(side, j, -DX[d], -DZ[d]);
                 if (surface[i] != 0 || direction[i] != d) continue;
-                fill[i] = surface[j] == 0
-                        ? (short) Math.max(fill[j], Math.min(fill[i], fill[j] + 12))
-                        : fill[j];
+                int downstream = riverStage[j];
+                // Spread lowland drops over several dozen blocks. Where a river leaves
+                // steep ground, allow a larger grade rather than cutting an immense trench.
+                int excess = Math.max(0, riverStage[i] - downstream - 16 * 10);
+                int grade = Math.min(64, (DX[d] == 0 || DZ[d] == 0 ? 10 : 15) + excess / 10);
+                riverStage[i] = (short) (surface[j] == 0
+                        ? Math.max(downstream, Math.min(riverStage[i], downstream + grade)) : downstream);
                 queue[count++] = i;
+            }
+        }
+        for (int i = 0; i < direction.length; i++) {
+            if (!lakeOutlet(side, i)) continue;
+            int d = direction[i], j = neighbor(side, i, DX[d], DZ[d]);
+            riverStage[j] = (short) Math.max(riverStage[j], riverStage[i] - 7);
+        }
+        // Keep the spillway tied to the lake and spread any excess drop downstream.
+        // Confluences inherit the same stage from each incoming reach at the join.
+        for (int at = count - 1; at >= 0; at--) {
+            int i = queue[at], d = direction[i];
+            if (surface[i] != 0 || d < 0) continue;
+            int j = neighbor(side, i, DX[d], DZ[d]);
+            if (surface[j] != 0 || direction[j] < 0) continue;
+            int limit = DX[d] == 0 || DZ[d] == 0 ? 10 : 15;
+            int difference = riverStage[i] - riverStage[j];
+            // Preserve steep reaches already fitted in the downstream-to-upstream pass.
+            int naturalGrade = (int) Math.max(0, 16 * (height[i] - height[j]));
+            limit = Math.min(64, Math.max(limit, naturalGrade));
+            if (difference > limit) riverStage[j] = (short) (riverStage[i] - limit);
+        }
+        for (int at = 0; at < count; at++) {
+            int j = queue[at];
+            for (int d = 0; d < DX.length; d++) {
+                int i = neighbor(side, j, -DX[d], -DZ[d]);
+                if (surface[i] == 0 && direction[i] == d) {
+                    riverStage[i] = (short) Math.max(riverStage[i], riverStage[j]);
+                }
             }
         }
     }
@@ -366,8 +406,9 @@ public final class TectonicSnapshot {
         int basin = waterKind(baseline);
         int side = topology.gridSize(), nearest = (wz >> 5) * side + (wx >> 5);
         int stage = DRY, depth = 0;
+        double channelStage = DRY;
         double edge = 32;
-        double mouthCarve = 0;
+        double mouthCarve = 0, outletCarve = 0;
         boolean deepApproach = false;
         for (int candidates = riverIndex[nearest]; candidates != 0; candidates &= candidates - 1) {
             int bit = Integer.numberOfTrailingZeros(candidates);
@@ -401,27 +442,39 @@ public final class TectonicSnapshot {
             double radius = lerp(channelWidth(i, width[i]), channelWidth(j, endWidth), t * t * (3 - 2 * t));
             double squared = ex * ex + ez * ez;
             double distance = Math.sqrt(squared) - radius;
-            if (distance <= 0 && surface[i] == 0 && surface[j] != 0) {
-                Mouth mouth = mouths.get(i);
-                double along = (rx * sx + rz * sz) / (double) (sx * sx + sz * sz) - mouth.entry;
-                double core = ease(clamp((1 - squared / (radius * radius)) / 0.55));
-                if (basin == mouth.basin) {
-                    // Keep the core submerged beyond the shore, then fade back to the natural shelf.
-                    double taper = 1 - ease(clamp((along - MOUTH_LANDING) / MOUTH_TAPER));
-                    mouthCarve = Math.max(mouthCarve, core * taper);
-                } else if (basin == 0 && Math.abs(along) <= MOUTH_LANDING && core >= 0.75) {
-                    deepApproach = true;
+            double along = (rx * sx + rz * sz) / (double) (sx * sx + sz * sz);
+            Mouth mouth = null;
+            if (distance <= 0 && (surface[i] != 0 || surface[j] != 0)) {
+                mouth = mouths.get(i);
+                if (mouth != null) {
+                    double offset = along - mouth.entry;
+                    double core = ease(clamp((1 - squared / (radius * radius)) / 0.55));
+                    if (basin == mouth.basin) {
+                        double taper = 1 - ease(clamp(((mouth.outlet ? -offset : offset) - MOUTH_LANDING) / MOUTH_TAPER));
+                        if (mouth.outlet) outletCarve = Math.max(outletCarve, core * taper);
+                        else mouthCarve = Math.max(mouthCarve, core * taper);
+                    } else if (basin == 0 && Math.abs(offset) <= MOUTH_LANDING && core >= 0.75) {
+                        deepApproach = true;
+                    }
                 }
             }
             if (distance >= edge) continue;
             edge = distance;
-            stage = (int) Math.round(lerp(fill[i], fill[j], t));
+            double stageProgress = t;
+            if (lakeOutlet(side, i)) {
+                if (mouth == null) mouth = mouths.get(i);
+                double end = (endX * sx + endZ * sz) / (sx * sx + sz * sz);
+                stageProgress = clamp((along - mouth.entry) / Math.max(1, end - mouth.entry));
+            }
+            channelStage = lerp(riverStage[i], riverStage[j], stageProgress) / 16.0;
+            stage = (int) Math.round(channelStage);
             depth = 1 + (int) Math.round(Math.max(0, 1 - squared / (radius * radius)) * (2 + radius * 0.45));
         }
         if (basin != 0) {
             int wet = basin == 1 ? SEA : basin - 70;
             int bed = Math.min(ground, wet - 1);
-            int extra = (int) Math.round(Math.max(0, MOUTH_DEPTH - (wet - bed)) * mouthCarve);
+            int extra = (int) Math.round(Math.max(Math.max(0, MOUTH_DEPTH - (wet - bed)) * mouthCarve,
+                    Math.max(0, MOUTH_DEPTH + 1 - (wet - bed)) * outletCarve));
             bed = Math.max(-63, bed - extra);
             return new Sample(bed, wet, false, basin == 1, basin != 1 || bed >= wet - 5, 0);
         }
@@ -434,7 +487,7 @@ public final class TectonicSnapshot {
         double surfaceHeight = baseHeight;
         if (stage != DRY && edge < 28) {
             double t = clamp(edge / 28);
-            surfaceHeight = lerp(stage + Math.min(2, edge * 0.40), baseHeight, t * t * (3 - 2 * t));
+            surfaceHeight = lerp(channelStage + Math.min(2, edge * 0.32), baseHeight, ease(t));
             if (edge <= 1.5) surfaceHeight = Math.max(stage, surfaceHeight);
         }
         if (shore && stage == DRY) surfaceHeight = baseHeight;
@@ -454,7 +507,7 @@ public final class TectonicSnapshot {
 
     private double channelWidth(int cell, int radius) {
         int side = topology.gridSize();
-        return Math.max(2, radius * (1 + 0.23 * shoreNoise(cell % side * 32 + 16, cell / side * 32 + 16, 128)));
+        return Math.max(2, radius * (1 + 0.10 * shoreNoise(cell % side * 32 + 16, cell / side * 32 + 16, 256)));
     }
 
     int naturalGround(int x, int z) {
@@ -508,9 +561,10 @@ public final class TectonicSnapshot {
             if (total > 0) {
                 int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
                 int stage = fill[dominant];
-                double threshold = 0.48 - 0.18 * shoreNoise(x, z, 64)
-                        + 0.25 * clamp((ground - stage) / 24);
-                double margin = total - threshold;
+                double contour = lerp(total, lakeContour(side, a, tx, tz), 0.79);
+                double threshold = 0.47 - 0.12 * shoreNoise(x, z, 64) - 0.055 * shoreNoise(x, z, 32)
+                        + 0.14 * clamp((ground - stage) / 24);
+                double margin = contour - threshold;
                 if (margin > 0) {
                     kind = 70 + stage;
                     // One signed contour defines both the waterline and a monotone shelf.
@@ -520,13 +574,34 @@ public final class TectonicSnapshot {
                     ground = Math.max(-63, Math.round(stage - lerp(depth,
                             Math.max(depth, stage - Math.round(ground)), deep * deep)));
                 } else {
-                    double blend = ease(1 - total / threshold);
+                    double blend = ease(1 - contour / threshold);
                     ground = lerp(stage, ground, blend);
                     landBlend = Math.min(landBlend, blend);
                 }
             }
         }
         return packBaseline(kind, ground) | (Math.round(65535 * landBlend) << 48);
+    }
+
+    private double lakeContour(int side, int cell, double x, double z) {
+        double sum = 0;
+        for (int row = -1; row <= 2; row++) {
+            double across = 0;
+            for (int col = -1; col <= 2; col++) {
+                if (surface[neighbor(side, cell, col, row)] == 2) across += cubicWeight(x - col);
+            }
+            sum += across * cubicWeight(z - row);
+        }
+        return sum;
+    }
+
+    private static double cubicWeight(double distance) {
+        double r = Math.abs(distance);
+        if (r >= 1) {
+            double t = 2 - r;
+            return t > 0 ? t * t * t / 6 : 0;
+        }
+        return (4 - 6 * r * r + 3 * r * r * r) / 6;
     }
 
     private static long packBaseline(int kind, double ground) {

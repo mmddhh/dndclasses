@@ -31,6 +31,24 @@ final class TectonicComparison {
         } else {
             html.append("<p>本种子没有符合落差和长度条件的支谷验收点。</p>");
         }
+        int side = map.gridSide(), summit = -1;
+        for (int i = 0; i < side * side; i++) {
+            if (map.elevation(i) <= TectonicMountains.WHITE || map.oceanCell(i) || map.lakeCell(i)) continue;
+            if (summit < 0 || map.elevation(i) > map.elevation(summit)) summit = i;
+        }
+        if (summit >= 0) {
+            int x = summit % side * 32 + 16, z = summit / side * 32 + 16, ox = x, oz = z - 400;
+            double lowest = Double.POSITIVE_INFINITY;
+            for (int dz = -480; dz <= 480; dz += 120) for (int dx = -480; dx <= 480; dx += 120) {
+                if (dx * dx + dz * dz < 270 * 270 || dx * dx + dz * dz > 570 * 570) continue;
+                var c = full.sample(x + dx, z + dz);
+                if (c.water() > c.ground() || c.ground() >= lowest) continue;
+                lowest = c.ground();
+                ox = x + dx;
+                oz = z + dz;
+            }
+            compare(dir, html, "range", "山系与坡脚", x, z, x - ox, z - oz, ox, oz, old, bare, full);
+        }
         var rift = map.riftView();
         if (rift != null) compare(dir, html, "rift", "断陷盆地与门槛", rift.x(), rift.z(), 1, 1, old, bare, full);
         var chasm = map.faultView();
@@ -40,12 +58,16 @@ final class TectonicComparison {
 
     private static void compare(Path dir, StringBuilder html, String id, String label, int x, int z,
                                 int dx, int dz, TerrainColumns... versions) throws IOException {
+        double len = Math.hypot(dx, dz);
+        compare(dir, html, id, label, x, z, dx, dz, x - (int) Math.round(dx / len * 26),
+                z - (int) Math.round(dz / len * 26), versions);
+    }
+
+    private static void compare(Path dir, StringBuilder html, String id, String label, int x, int z,
+                                int dx, int dz, int ox, int oz, TerrainColumns... versions) throws IOException {
         var grid = WorldTopology.standard();
-        var center = versions[2].sample(x, z);
-        int y = Math.max(center.ground(), center.water());
         double len = Math.hypot(dx, dz), fx = dx / len, fz = dz / len;
-        int ox = x - (int) Math.round(fx * 26), oz = z - (int) Math.round(fz * 26);
-        int eye = y;
+        int eye = TerrainColumns.MIN_Y;
         for (var cols : versions) {
             var c = cols.sample(ox, oz);
             eye = Math.max(eye, Math.max(c.ground(), c.water()));

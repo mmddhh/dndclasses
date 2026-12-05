@@ -41,22 +41,25 @@ final class TectonicValleys {
                 int j = neighbor(i, TectonicSnapshot.riverDx(d), TectonicSnapshot.riverDz(d), side);
                 if (next[j] >= 0 || map.riverRadius(j) > 0 || map.oceanCell(j) || map.lakeCell(j)) continue;
                 float h = map.elevation(j);
-                if (h < 36 || h < map.elevation(i) + 0.12 || h - map.elevation(root[i]) > 125) continue;
+                if (h < 31 || h < map.elevation(i) + 0.06 || h - map.elevation(root[i]) > 125) continue;
                 // Follow the steepest descent on the tectonic surface, not straight spokes.
-                int best = -1;
                 double grade = 0;
                 for (int k = 0; k < 8; k++) {
                     int dx = TectonicSnapshot.riverDx(k), dz = TectonicSnapshot.riverDz(k);
                     int n = neighbor(j, dx, dz, side);
                     double slope = (h - map.elevation(n)) / (dx == 0 || dz == 0 ? 1 : 1.41421356237);
-                    if (slope > grade) { grade = slope; best = n; }
+                    grade = Math.max(slope, grade);
                 }
-                if (best != i) continue;
+                double joiningGrade = (h - map.elevation(i)) /
+                        (TectonicSnapshot.riverDx(d) == 0 || TectonicSnapshot.riverDz(d) == 0 ? 1 : 1.41421356237);
+                // Allow near-steepest routes to meet the cut river or follow a broad
+                // slope without requiring alignment with the raw D8 cell chain.
+                if (joiningGrade < grade * (steps == 0 ? 0.28 : 0.61)) continue;
                 next[j] = i;
                 root[j] = root[i];
                 length[j] = (byte) (steps + 1);
                 queue.add(j);
-                if (steps >= 4 && h - map.elevation(root[j]) >= 7) heads.add(j);
+                if (steps >= 4 && h - map.elevation(root[j]) >= 5) heads.add(j);
             }
         }
         heads.sort(Comparator.<Integer>comparingDouble(i ->

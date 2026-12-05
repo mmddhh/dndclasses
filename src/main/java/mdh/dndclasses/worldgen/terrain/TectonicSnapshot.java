@@ -32,6 +32,7 @@ public final class TectonicSnapshot {
     private final TectonicFaultLines faultLines;
     static final int CHASM_FLOOR = -36;
     private final boolean[] shoreIndex;
+    private final short[] lakeContourMask;
     private final TectonicLakeShores lakeShores;
     private static final int MOUTH_DEPTH = 3;
     private static final double MOUTH_LANDING = 6, MOUTH_TAPER = 8;
@@ -82,8 +83,15 @@ public final class TectonicSnapshot {
         fill = water.clone();
         riverStage = new short[height.length];
         shoreIndex = new boolean[height.length];
+        lakeContourMask = new short[height.length];
         lakeShores = new TectonicLakeShores(topology);
         for (int i = 0; i < direction.length; i++) {
+            if (surface[i] == 2) {
+                for (int z = -2; z <= 1; z++) for (int x = -2; x <= 1; x++) {
+                    int patch = neighbor(side, i, x, z);
+                    lakeContourMask[patch] |= (short) (1 << ((1 - z) * 4 + 1 - x));
+                }
+            }
             int d = direction[i];
             if (d < 0) continue;
             int j = neighbor(side, i, DX[d], DZ[d]);
@@ -485,9 +493,13 @@ public final class TectonicSnapshot {
         int shoreStage = shoreIndex[nearest] ? shoreStage(wx, wz) : DRY;
         boolean shore = shoreStage != DRY;
         double surfaceHeight = baseHeight;
-        if (stage != DRY && edge < 28) {
-            double t = clamp(edge / 28);
-            surfaceHeight = lerp(channelStage + Math.min(2, edge * 0.32), baseHeight, ease(t));
+        if (stage != DRY) {
+            // Let the natural slope meet the grade wherever it can, without pulling
+            // every contour within a fixed-width strip toward the channel.
+            double outerGrade = channelStage + 0.52 * edge;
+            double toeGrade = channelStage - 0.27 * edge;
+            double graded = smoothMin(smoothMax(baseHeight, toeGrade), outerGrade);
+            surfaceHeight = lerp(graded, baseHeight, ease(clamp((edge - 24) / 8)));
             if (edge <= 1.5) surfaceHeight = Math.max(stage, surfaceHeight);
         }
         if (shore && stage == DRY) surfaceHeight = baseHeight;
@@ -553,15 +565,23 @@ public final class TectonicSnapshot {
             landBlend = ease(clamp(margin / 12));
             ground = lerp(SEA, Math.max(ground, SEA), landBlend);
         }
-        if (surface[a] == 2 || surface[b] == 2 || surface[c] == 2 || surface[d] == 2) {
-            double w0 = (1 - tx) * (1 - tz), w1 = tx * (1 - tz), w2 = (1 - tx) * tz, w3 = tx * tz;
-            double wa = surface[a] == 2 ? w0 : 0, wb = surface[b] == 2 ? w1 : 0;
-            double wc = surface[c] == 2 ? w2 : 0, wd = surface[d] == 2 ? w3 : 0;
-            double total = wa + wb + wc + wd;
-            if (total > 0) {
-                int dominant = wa >= wb && wa >= wc && wa >= wd ? a : wb >= wc && wb >= wd ? b : wc >= wd ? c : d;
+        // The lake and dry apron share the full cubic support. Checking only
+        // the four central samples would cut the graded apron off at a grid line.
+        int mask = Short.toUnsignedInt(lakeContourMask[a]);
+        if (mask != 0) {
+            double contour = 0, greatest = 0;
+            int dominant = a;
+            for (; mask != 0; mask &= mask - 1) {
+                int bit = Integer.numberOfTrailingZeros(mask), u = bit % 4 - 1, v = bit / 4 - 1;
+                double weight = cubicWeight(tx - u) * cubicWeight(tz - v);
+                contour += weight;
+                if (weight > greatest) {
+                    dominant = neighbor(side, a, u, v);
+                    greatest = weight;
+                }
+            }
+            if (contour > 0) {
                 int stage = fill[dominant];
-                double contour = lerp(total, lakeContour(side, a, tx, tz), 0.79);
                 double threshold = 0.47 - 0.12 * shoreNoise(x, z, 64) - 0.055 * shoreNoise(x, z, 32)
                         + 0.14 * clamp((ground - stage) / 24);
                 double margin = contour - threshold;
@@ -570,7 +590,7 @@ public final class TectonicSnapshot {
                     // One signed contour defines both the waterline and a monotone shelf.
                     // Do not let the underlying relief punch holes or ridges into the shelf.
                     double depth = 1 + margin * 12;
-                    double deep = clamp((total - 0.76) / 0.24);
+                    double deep = clamp((contour - 0.76) / 0.24);
                     ground = Math.max(-63, Math.round(stage - lerp(depth,
                             Math.max(depth, stage - Math.round(ground)), deep * deep)));
                 } else {
@@ -581,18 +601,6 @@ public final class TectonicSnapshot {
             }
         }
         return packBaseline(kind, ground) | (Math.round(65535 * landBlend) << 48);
-    }
-
-    private double lakeContour(int side, int cell, double x, double z) {
-        double sum = 0;
-        for (int row = -1; row <= 2; row++) {
-            double across = 0;
-            for (int col = -1; col <= 2; col++) {
-                if (surface[neighbor(side, cell, col, row)] == 2) across += cubicWeight(x - col);
-            }
-            sum += across * cubicWeight(z - row);
-        }
-        return sum;
     }
 
     private static double cubicWeight(double distance) {
@@ -612,6 +620,13 @@ public final class TectonicSnapshot {
     private static double ease(double t) { return t * t * (3 - 2 * t); }
 
     private static double clamp(double t) { return Math.min(1, Math.max(0, t)); }
+
+    private static double smoothMin(double a, double b) {
+        double overlap = Math.max(0, 2 - Math.abs(a - b));
+        return Math.min(a, b) - overlap * overlap / 8;
+    }
+
+    private static double smoothMax(double a, double b) { return -smoothMin(-a, -b); }
 
     private int shoreStage(int x, int z) {
         int stage = DRY;

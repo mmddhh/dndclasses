@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v22-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v23-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -190,6 +190,7 @@ final class TectonicWorldAtlas {
             stages(dir, html, columns, "snow-gully", x, z, 112);
         } else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
         if (seed == 4978040436583928044L) {
+            blockSample(dir, html, columns, "shore-grid-seam", "截图湖岸复测 · 区块边缘", 26931, 2608, 160);
             blockSample(dir, html, columns, "shore-wall", "截图湖岸复测 · 原挡墙", 26407, 2208, 112);
             profile(html, columns, 26407, 2208, 0, 1, 56, "原挡墙南北剖面");
             blockSample(dir, html, columns, "shore-cliff", "截图湖岸复测 · 原陡坎", 26559, 2561, 112);

@@ -90,14 +90,17 @@ final class TectonicComparison {
             eye = Math.max(eye, Math.max(c.ground(), c.water()));
         }
         eye += 5;
+        var target = versions[2].sample(x, z);
+        double tilt = len > 100 ? Math.atan2(Math.max(target.water(), target.ground()) - eye, len) * 0.58 : 0;
         html.append("<h2>").append(label).append("</h2><p>机位 <code>/tp @s ")
                 .append(grid.center(ox)).append(' ').append(eye).append(' ').append(grid.center(oz)).append(' ')
-                .append(Math.round(Math.toDegrees(Math.atan2(-fx, fz)))).append(" 0</code></p><div class=\"row\">");
+                .append(Math.round(Math.toDegrees(Math.atan2(-fx, fz)))).append(' ')
+                .append(Math.round(-Math.toDegrees(tilt))).append("</code></p><div class=\"row\">");
         String[] names = {"旧版", "新版结构裸地", "新版含细节"};
         for (int i = 0; i < versions.length; i++) {
             String plan = id + "-" + i + "-plan.png", eyeView = id + "-" + i + "-view.png";
             ImageIO.write(plan(versions[i], x, z, i == 2), "png", dir.resolve(plan).toFile());
-            ImageIO.write(view(versions[i], ox, oz, eye, fx, fz, i == 2), "png", dir.resolve(eyeView).toFile());
+            ImageIO.write(view(versions[i], ox, oz, eye, fx, fz, tilt, i == 2), "png", dir.resolve(eyeView).toFile());
             html.append("<figure><figcaption>").append(names[i]).append("</figcaption><img src=\"")
                     .append(plan).append("\" alt=\"俯视图\"><img src=\"").append(eyeView).append("\" alt=\"地平线图\"></figure>");
         }
@@ -117,8 +120,10 @@ final class TectonicComparison {
         return image;
     }
 
-    private static BufferedImage view(TerrainColumns cols, int x, int z, int eye, double fx, double fz, boolean detail) {
-        int height = 224, horizon = 116;
+    private static BufferedImage view(TerrainColumns cols, int x, int z, int eye,
+                                      double fx, double fz, double tilt, boolean detail) {
+        int height = 256;
+        double sin = Math.sin(tilt), cos = Math.cos(tilt);
         var image = new BufferedImage(SIZE, height, BufferedImage.TYPE_INT_RGB);
         for (int i = 0; i < SIZE; i++) {
             double q = (i - SIZE / 2.0) / 240;
@@ -128,7 +133,10 @@ final class TectonicComparison {
                 int px = x + (int) Math.round((fx - q * fz) * d), pz = z + (int) Math.round((fz + q * fx) * d);
                 var c = cols.sample(px, pz);
                 int top = Math.max(c.ground(), c.water()) + (detail && c.snowLayers() > 4 ? 1 : 0);
-                int row = Math.max(0, horizon - (int) Math.round(240.0 * (top - eye) / d));
+                double rise = top - eye;
+                double forward = d * cos + rise * sin;
+                if (forward <= 0) continue;
+                int row = Math.max(0, height / 2 - (int) Math.round(210 * (rise * cos - d * sin) / forward));
                 if (row >= filled) continue;
                 int slope = c.ground() - cols.sample(px + 3, pz - 3).ground();
                 int rgb = color(c, slope * 5, detail);
@@ -143,7 +151,10 @@ final class TectonicComparison {
     private static int color(TerrainColumns.Column c, int shade, boolean detail) {
         if (c.water() > c.ground()) return c.river() ? 0x368bac : 0x426f9a;
         int tone = Math.max(-42, Math.min(72, (c.ground() - 100) / 4 + shade));
-        if (detail && c.snowLayers() > 0) return blend(0xdce6e9, 0x565b5f, Math.max(0, -tone) / 120.0);
+        if (detail && c.snowLayers() > 0) {
+            double exposure = Math.max(0, Math.min(1, (shade + 24) / 70.0));
+            return blend(0x889ca8, 0xf1f5f4, exposure);
+        }
         if (detail && c.boulder() > 0) return 0x757879;
         return (116 + tone) << 16 | (113 + tone) << 8 | (94 + tone);
     }

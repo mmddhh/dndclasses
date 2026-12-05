@@ -581,6 +581,11 @@ public final class TectonicSnapshot {
                 }
             }
             if (contour > 0) {
+                // Retain single-cell lakes: on its own the cubic kernel can erase
+                // their center. This linear contribution reaches zero continuously.
+                double local = interpolate(surface[a] == 2 ? 1 : 0, surface[b] == 2 ? 1 : 0,
+                        surface[c] == 2 ? 1 : 0, surface[d] == 2 ? 1 : 0, tx, tz);
+                contour = lerp(local, contour, 0.79);
                 int stage = fill[dominant];
                 double threshold = 0.47 - 0.12 * shoreNoise(x, z, 64) - 0.055 * shoreNoise(x, z, 32)
                         + 0.14 * clamp((ground - stage) / 24);

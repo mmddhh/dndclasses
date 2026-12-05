@@ -36,12 +36,12 @@ final class TectonicValleys {
         var heads = new ArrayList<Integer>();
         while (!queue.isEmpty()) {
             int i = queue.remove(), steps = length[i];
-            if (steps == 20) continue;
+            if (steps == 24) continue;
             for (int d = 0; d < 8; d++) {
                 int j = neighbor(i, TectonicSnapshot.riverDx(d), TectonicSnapshot.riverDz(d), side);
                 if (next[j] >= 0 || map.riverRadius(j) > 0 || map.oceanCell(j) || map.lakeCell(j)) continue;
                 float h = map.elevation(j);
-                if (h < 31 || h < map.elevation(i) + 0.06 || h - map.elevation(root[i]) > 125) continue;
+                if (h < 18 || h < map.elevation(i) + 0.06 || h - map.elevation(root[i]) > 125) continue;
                 // Follow the steepest descent on the tectonic surface, not straight spokes.
                 double grade = 0;
                 for (int k = 0; k < 8; k++) {
@@ -59,7 +59,7 @@ final class TectonicValleys {
                 root[j] = root[i];
                 length[j] = (byte) (steps + 1);
                 queue.add(j);
-                if (steps >= 4 && h - map.elevation(root[j]) >= 5) heads.add(j);
+                if (steps >= 4 && h >= 31 && h - map.elevation(root[j]) >= 5) heads.add(j);
             }
         }
         heads.sort(Comparator.<Integer>comparingDouble(i ->

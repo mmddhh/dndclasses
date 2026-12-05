@@ -32,18 +32,35 @@ final class TectonicComparison {
             html.append("<p>本种子没有符合落差和长度条件的支谷验收点。</p>");
         }
         int side = map.gridSide(), summit = -1;
+        int crest = TerrainColumns.MIN_Y;
         for (int i = 0; i < side * side; i++) {
             if (map.elevation(i) <= TectonicMountains.WHITE || map.oceanCell(i) || map.lakeCell(i)) continue;
-            if (summit < 0 || map.elevation(i) > map.elevation(summit)) summit = i;
+            int y = full.sample(i % side * 32 + 16, i / side * 32 + 16).ground();
+            if (y > crest) {
+                summit = i;
+                crest = y;
+            }
         }
         if (summit >= 0) {
             int x = summit % side * 32 + 16, z = summit / side * 32 + 16, ox = x, oz = z - 400;
-            double lowest = Double.POSITIVE_INFINITY;
+            double bestView = Double.NEGATIVE_INFINITY;
             for (int dz = -480; dz <= 480; dz += 120) for (int dx = -480; dx <= 480; dx += 120) {
                 if (dx * dx + dz * dz < 270 * 270 || dx * dx + dz * dz > 570 * 570) continue;
                 var c = full.sample(x + dx, z + dz);
-                if (c.water() > c.ground() || c.ground() >= lowest) continue;
-                lowest = c.ground();
+                if (c.water() > c.ground()) continue;
+                int eye = c.ground() + 5;
+                double distance = Math.hypot(dx, dz);
+                double angle = (crest - eye) / distance;
+                double foreground = -1;
+                for (int step = 1; step < 12; step++) {
+                    double along = step / 12.0;
+                    int ground = full.sample(x + (int) Math.round(dx * (1 - along)),
+                            z + (int) Math.round(dz * (1 - along))).ground();
+                    foreground = Math.max(foreground, (ground - eye) / (distance * along));
+                }
+                double score = angle - 2 * Math.max(0, foreground - angle);
+                if (score <= bestView) continue;
+                bestView = score;
                 ox = x + dx;
                 oz = z + dz;
             }

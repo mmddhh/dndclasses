@@ -367,6 +367,7 @@ public final class TectonicSnapshot {
 
     double chasmWeight(int x, int z) { return faultLines.weight(x, z); }
     TectonicFaultLines.Rift rift(int x, int z) { return faultLines.rift(x, z); }
+    TectonicFaultLines.Rift rift(int x, int z, boolean legacy) { return faultLines.rift(x, z, legacy); }
 
     double riftWaterBuffer(int x, int z) {
         int side = topology.gridSize(), cell = (z >> 5) * side + (x >> 5);

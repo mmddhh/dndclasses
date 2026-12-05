@@ -31,6 +31,9 @@ public final class TerrainColumns {
     private final TectonicSnapshot snapshot;
     private final TectonicDetails details;
     private final TectonicMountains mountains;
+    enum Geomorphology { LEGACY, STRUCTURE, FULL }
+    private final Geomorphology geomorphology;
+    private final TectonicValleys valleys;
     private final ThreadLocal<Cache> cache = ThreadLocal.withInitial(Cache::new);
 
     public TerrainColumns(long seed) {
@@ -38,8 +41,14 @@ public final class TerrainColumns {
     }
 
     TerrainColumns(long seed, TectonicSnapshot snapshot) {
+        this(seed, snapshot, Geomorphology.FULL, snapshot == null ? null : new TectonicValleys(snapshot));
+    }
+
+    TerrainColumns(long seed, TectonicSnapshot snapshot, Geomorphology geomorphology, TectonicValleys valleys) {
         this.seed = seed;
         this.snapshot = snapshot;
+        this.geomorphology = geomorphology;
+        this.valleys = valleys;
         model = new TerrainModel(TOPOLOGY, seed);
         density = new TerrainDensity(TOPOLOGY, seed);
         resolver = new TerrainBiomeResolver(model, density);
@@ -50,6 +59,8 @@ public final class TerrainColumns {
     public long seed() {
         return seed;
     }
+
+    TectonicValleys valleys() { return valleys; }
 
     TectonicDetails.Features tectonicDetails(int x, int z) {
         return details.at(x, z);
@@ -89,19 +100,31 @@ public final class TerrainColumns {
         TerrainModel.Biome upland = null;
         boolean bank = sample.bank(), mouth = false, fault = false, alpine = false;
         boolean riftFloor = false;
+        boolean legacy = geomorphology == Geomorphology.LEGACY;
+        boolean detail = geomorphology != Geomorphology.STRUCTURE;
         if (water < surface && (!bank || sample.buffer() > 0)) {
-            var features = bank ? null : details.at(x, z);
+            var features = bank || !detail ? null : details.at(x, z);
             double original = snapshot.continuousGround(x, z);
+            TectonicMountains.Slope slope = null;
             if (original > TectonicMountains.MOUNTAIN_START) {
-                var slope = mountains.mountainSlope(x, z, original, snapshot);
-                surface += (slope.height() - original) * sample.buffer();
-                texture = mountains.rockTexture(x, z, slope, snapshot) * sample.buffer();
+                slope = mountains.mountainSlope(x, z, original, snapshot);
+                double mountain = legacy ? slope.height() : mountains.rangeHeight(slope.height(), original);
+                surface += (mountain - original) * sample.buffer();
                 alpine = true;
                 upland = TerrainModel.Biome.MOUNTAINS;
             } else if (original >= TectonicMountains.HILL_START) {
-                surface += (mountains.uplandElevation(x, z, original) - original) * sample.buffer();
+                if (legacy) surface += (mountains.uplandElevation(x, z, original) - original) * sample.buffer();
                 upland = original >= TectonicMountains.PLATEAU_START
                         ? TerrainModel.Biome.PLATEAU : TerrainModel.Biome.HILLS;
+            }
+            double valleyCut = 0;
+            if (!legacy && !bank && sample.riverClearance() > 0) {
+                valleyCut = valleys.cut(x, z, surface) * Math.min(sample.riverClearance(), sample.buffer());
+                surface -= valleyCut;
+            }
+            if (detail && slope != null) {
+                texture = mountains.rockTexture(x, z, slope, snapshot) * sample.buffer()
+                        * (legacy ? 1 : 0.38 / (1 + valleyCut / 5));
             }
             shaped = surface;
             textured = shaped + texture;
@@ -110,10 +133,10 @@ public final class TerrainColumns {
             surface = basin = shaped + texture * (1 - wall);
             biomeSurface = surface;
             double chasm = sample.buffer() > 0 ? snapshot.chasmWeight(x, z) * sample.buffer() : 0;
-            var rift = snapshot.rift(x, z);
+            var rift = snapshot.rift(x, z, legacy);
             double riftBlend = rift.strength() > 0 ? rift.strength() * sample.buffer() * snapshot.riftWaterBuffer(x, z) : 0;
             int stone = features == null || features.boulder() == null ? 0 : features.boulder().relief(x, z);
-            if (!bank && !alpine && chasm == 0 && riftBlend == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
+            if (detail && !bank && !alpine && chasm == 0 && riftBlend == 0 && stone == 0 && surface >= SEA_LEVEL + 32) {
                 double blend = density.caveMouthWeight(x, z);
                 if (blend > 0 && !snapshot.nearSurfaceWater(x, z)) {
                     int top = (int) Math.round(surface), floor = top;
@@ -142,7 +165,7 @@ public final class TerrainColumns {
                 if (surface <= TectonicMountains.MOUNTAIN_START) alpine = false;
             }
             if (!bank && chasm > 0) {
-                if (features.pond() != null) {
+                if (features != null && features.pond() != null) {
                     chasm *= Math.max(0, Math.min(1, (features.pond().distance(x, z) - 1.4) / 2));
                 }
                 surface -= Math.max(0, surface - TectonicSnapshot.CHASM_FLOOR) * chasm;
@@ -166,7 +189,7 @@ public final class TerrainColumns {
         double temperature = snowTemperature(lowland, fault ? biomeSurface : surface);
         int snow = 0;
         boolean ice = false;
-        if (temperature < 1.8 && water < ground && !bank && !fault && boulder == 0) {
+        if (detail && temperature < 1.8 && water < ground && !bank && !fault && boulder == 0) {
             var snowCover = mountains.snowCover(x, z, temperature, alpine, snapshot);
             snow = snowCover.layers();
             ice = alpine && ground >= 195 && snowCover.ice();

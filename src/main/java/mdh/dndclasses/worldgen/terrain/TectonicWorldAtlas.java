@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v23-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v24-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -78,6 +78,7 @@ final class TectonicWorldAtlas {
 
     private static void writeBlockSamples(Path dir, long seed, TectonicSnapshot map) throws IOException {
         var columns = new TerrainColumns(seed, map);
+        TectonicComparison.write(dir, seed, map, columns);
         StringBuilder html = new StringBuilder("""
                 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Minecraft 方块采样</title>
                 <style>body{background:#17232a;color:#edf3f5;font:1rem system-ui;margin:2rem}
@@ -85,6 +86,7 @@ final class TectonicWorldAtlas {
                 <a href="index.html">返回世界总图</a><h1>Minecraft 方块采样</h1>
                 <p>每像素一格，上方为北。蓝色是水体，米色是沉积带，亮色代表更高。图中不包含装饰阶段的植被或结构。</p>
                 """);
+        html.append("<p><a href=\"landforms.html\">脊谷与裂谷 · 同坐标三版对照</a></p>");
         int side = map.gridSide(), river = -1, lake = -1, mouth = -1, shore = -1;
         for (int i = 0; i < side * side && (river < 0 || lake < 0 || mouth < 0 || shore < 0); i++) {
             if (mouth < 0 && map.riverMouth(i)) mouth = i;

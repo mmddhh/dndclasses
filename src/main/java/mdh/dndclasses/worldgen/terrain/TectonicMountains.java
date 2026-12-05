@@ -76,6 +76,14 @@ final class TectonicMountains {
         return shelf(base + blend * 12 * shoulder) + blend * 13 * noise(x + 157, z - 79, 560);
     }
 
+    double rangeHeight(double crest, double original) {
+        // Broad uplift carries the shoulders; the sharp crest uses the remaining height budget.
+        double uplift = Math.min(1, Math.max(0, (original - MOUNTAIN_START) / 95));
+        double shoulder = 27 * fade(uplift);
+        double ridge = Math.max(0, crest - MOUNTAIN_START);
+        return MOUNTAIN_START + shoulder + ridge * (1 - shoulder / MAX_RELIEF);
+    }
+
     private static double shelf(double base) {
         double foot = PLATEAU_START - 20;
         if (base <= foot) return base;

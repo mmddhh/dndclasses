@@ -1,0 +1,119 @@
+package mdh.dndclasses.worldgen.terrain;
+
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import javax.imageio.ImageIO;
+
+/** Same seed, sampling bounds and viewing direction for all three terrain versions. */
+final class TectonicComparison {
+    private static final int SIZE = 384, STEP = 3;
+
+    static void write(Path dir, long seed, TectonicSnapshot map, TerrainColumns full) throws IOException {
+        var old = new TerrainColumns(seed, map, TerrainColumns.Geomorphology.LEGACY, null);
+        var bare = new TerrainColumns(seed, map, TerrainColumns.Geomorphology.STRUCTURE, full.valleys());
+        var html = new StringBuilder("""
+                <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>地貌对照</title>
+                <style>body{background:#17232a;color:#f4f5f6;font:1rem system-ui;margin:2rem}
+                a{color:#a4daf3}.row{display:grid;grid-template-columns:repeat(3,minmax(230px,1fr));gap:1rem}
+                figure{margin:0}img{width:100%;display:block;margin:.5rem 0}</style>
+                <a href="blocks.html">返回方块采样</a><h1>同一地点的三版地貌</h1>
+                <p>三列分别为旧版、新版结构裸地、新版含岩坡细节与积雪。上排图为北朝上；下图从同一低处沿指定方向看地形（等角度扫描，无植被）。</p>
+                """);
+        html.append("<p>种子 ").append(seed).append("</p>");
+        var views = full.valleys().views();
+        if (!views.isEmpty()) {
+            var view = views.get(0);
+            int dx = WorldTopology.standard().delta(view.x(), view.headX());
+            int dz = WorldTopology.standard().delta(view.z(), view.headZ());
+            compare(dir, html, "valley", "主河与支谷", view.x(), view.z(), dx, dz, old, bare, full);
+        } else {
+            html.append("<p>本种子没有符合落差和长度条件的支谷验收点。</p>");
+        }
+        var rift = map.riftView();
+        if (rift != null) compare(dir, html, "rift", "断陷盆地与门槛", rift.x(), rift.z(), 1, 1, old, bare, full);
+        var chasm = map.faultView();
+        if (chasm != null) compare(dir, html, "chasm", "狭深巨壑", chasm.x(), chasm.z(), 1, 1, old, bare, full);
+        Files.writeString(dir.resolve("landforms.html"), html.append("</html>"));
+    }
+
+    private static void compare(Path dir, StringBuilder html, String id, String label, int x, int z,
+                                int dx, int dz, TerrainColumns... versions) throws IOException {
+        var grid = WorldTopology.standard();
+        var center = versions[2].sample(x, z);
+        int y = Math.max(center.ground(), center.water());
+        double len = Math.hypot(dx, dz), fx = dx / len, fz = dz / len;
+        int ox = x - (int) Math.round(fx * 26), oz = z - (int) Math.round(fz * 26);
+        int eye = y;
+        for (var cols : versions) {
+            var c = cols.sample(ox, oz);
+            eye = Math.max(eye, Math.max(c.ground(), c.water()));
+        }
+        eye += 5;
+        html.append("<h2>").append(label).append("</h2><p>机位 <code>/tp @s ")
+                .append(grid.center(ox)).append(' ').append(eye).append(' ').append(grid.center(oz)).append(' ')
+                .append(Math.round(Math.toDegrees(Math.atan2(-fx, fz)))).append(" 0</code></p><div class=\"row\">");
+        String[] names = {"旧版", "新版结构裸地", "新版含细节"};
+        for (int i = 0; i < versions.length; i++) {
+            String plan = id + "-" + i + "-plan.png", eyeView = id + "-" + i + "-view.png";
+            ImageIO.write(plan(versions[i], x, z, i == 2), "png", dir.resolve(plan).toFile());
+            ImageIO.write(view(versions[i], ox, oz, eye, fx, fz, i == 2), "png", dir.resolve(eyeView).toFile());
+            html.append("<figure><figcaption>").append(names[i]).append("</figcaption><img src=\"")
+                    .append(plan).append("\" alt=\"俯视图\"><img src=\"").append(eyeView).append("\" alt=\"地平线图\"></figure>");
+        }
+        html.append("</div>");
+    }
+
+    private static BufferedImage plan(TerrainColumns cols, int x, int z, boolean detail) {
+        var image = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_RGB);
+        int[][] ground = new int[SIZE + 1][SIZE + 1];
+        for (int j = 0; j <= SIZE; j++) for (int i = 0; i <= SIZE; i++)
+            ground[j][i] = cols.sample(x + (i - SIZE / 2) * STEP, z + (j - SIZE / 2) * STEP).ground();
+        for (int j = 0; j < SIZE; j++) for (int i = 0; i < SIZE; i++) {
+            var c = cols.sample(x + (i - SIZE / 2) * STEP, z + (j - SIZE / 2) * STEP);
+            int shade = 5 * (ground[j + 1][i] - ground[j][i + 1]);
+            image.setRGB(i, j, color(c, shade, detail));
+        }
+        return image;
+    }
+
+    private static BufferedImage view(TerrainColumns cols, int x, int z, int eye, double fx, double fz, boolean detail) {
+        int height = 224, horizon = 116;
+        var image = new BufferedImage(SIZE, height, BufferedImage.TYPE_INT_RGB);
+        for (int i = 0; i < SIZE; i++) {
+            double q = (i - SIZE / 2.0) / 240;
+            int filled = height;
+            for (int j = 0; j < height; j++) image.setRGB(i, j, 0xb9d6e5);
+            for (int d = 3; d <= 1300 && filled > 0; d += 2 + d / 170) {
+                int px = x + (int) Math.round((fx - q * fz) * d), pz = z + (int) Math.round((fz + q * fx) * d);
+                var c = cols.sample(px, pz);
+                int top = Math.max(c.ground(), c.water()) + (detail && c.snowLayers() > 4 ? 1 : 0);
+                int row = Math.max(0, horizon - (int) Math.round(240.0 * (top - eye) / d));
+                if (row >= filled) continue;
+                int slope = c.ground() - cols.sample(px + 3, pz - 3).ground();
+                int rgb = color(c, slope * 5, detail);
+                int blended = blend(rgb, 0xb9d6e5, Math.min(0.62, d / 1700.0));
+                for (int j = row; j < filled; j++) image.setRGB(i, j, blended);
+                filled = row;
+            }
+        }
+        return image;
+    }
+
+    private static int color(TerrainColumns.Column c, int shade, boolean detail) {
+        if (c.water() > c.ground()) return c.river() ? 0x368bac : 0x426f9a;
+        int tone = Math.max(-42, Math.min(72, (c.ground() - 100) / 4 + shade));
+        if (detail && c.snowLayers() > 0) return blend(0xdce6e9, 0x565b5f, Math.max(0, -tone) / 120.0);
+        if (detail && c.boulder() > 0) return 0x757879;
+        return (116 + tone) << 16 | (113 + tone) << 8 | (94 + tone);
+    }
+
+    private static int blend(int a, int b, double t) {
+        int color = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            color |= (int) Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t) << shift;
+        }
+        return color;
+    }
+}

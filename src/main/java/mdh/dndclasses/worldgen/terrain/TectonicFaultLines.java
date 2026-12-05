@@ -240,6 +240,10 @@ final class TectonicFaultLines {
     }
 
     Rift rift(int x, int z) {
+        return rift(x, z, false);
+    }
+
+    Rift rift(int x, int z, boolean legacy) {
         var nearby = grabens.get(riftKey(riftBucket(x), riftBucket(z)));
         if (nearby == null) return Rift.NONE;
         Graben best = null;
@@ -263,10 +267,28 @@ final class TectonicFaultLines {
         double k = skew * Math.signum(signed);
         double floor = 48 + 20 * k;
         double shoulder = 85 + 54 * k;
+        double depth = 48 - 12 * skew * Math.max(-1, Math.min(1, signed / 48));
+        if (!legacy) {
+            // Irregularly spaced fault blocks have broad interiors and short transfer ramps.
+            int block = (int) (along / 640);
+            double start = block * 640 + 105 * joint(best.salt + block * 101 + 7);
+            if (along < start) {
+                block--;
+                start = block * 640 + 105 * joint(best.salt + block * 101 + 7);
+            }
+            double end = (block + 1) * 640 + 105 * joint(best.salt + (block + 1) * 101 + 7);
+            double progress = unit((along - start) / (end - start));
+            double transfer = ease(Math.min(progress, 1 - progress) / 0.27);
+            double scale = 0.68 + 0.32 * joint(best.salt + block * 151 + 17);
+            floor *= 0.35 + transfer * (0.55 + 0.65 * scale);
+            shoulder *= 0.82 + 0.18 * transfer;
+            double tilt = skew * Math.max(-1, Math.min(1, signed / Math.max(1, floor)));
+            depth = (21 + transfer * (24 + 31 * scale)) * (1 - 0.29 * tilt);
+        }
         double strength = ease(1 - (Math.abs(signed) - floor) / shoulder);
         if (!best.closed) strength *= ease(Math.min(along, best.total - along) / 180);
         // A gently tilted floor is deepest next to the steeper border fault.
-        return strength <= 0 ? Rift.NONE : new Rift(strength, 48 - 12 * skew * Math.max(-1, Math.min(1, signed / 48)),
+        return strength <= 0 ? Rift.NONE : new Rift(strength, depth,
                 (int) Math.round(best.start.x + projection * best.dx),
                 (int) Math.round(best.start.z + projection * best.dz), -best.dz / best.length, best.dx / best.length);
     }

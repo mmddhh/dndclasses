@@ -11,19 +11,26 @@ final class TectonicRidgeLines {
     private static final int[] X = {0, 1, 1, 1, 0, -1, -1, -1};
     private static final int[] Z = {-1, -1, 0, 1, 1, 1, 0, -1};
     private static final int REACH = 192;
+    private static final int PEAK_SPACING = 240;
     private final Map<Integer, List<Segment>> buckets = new HashMap<>();
+    private final List<PeakPair> peakPairs = new ArrayList<>();
     private final int side;
     private final WorldTopology topology;
     private final TectonicSnapshot map;
+    private final long seed;
 
     record Profile(double relief, double distance) {}
+    record CrestPoint(int x, int z) {}
+    record PeakPair(CrestPoint first, CrestPoint saddle, CrestPoint second) {}
     private record Point(double x, double z, double height) {}
+    private record Summit(int index, double before, double after, double rise) {}
     private record Segment(double x, double z, double dx, double dz, double a, double b,
                            double inverseLengthSquared, double peakA, double peakB, double skew) {}
 
-    TectonicRidgeLines(short[] distance, int side, TectonicSnapshot map) {
+    TectonicRidgeLines(short[] distance, int side, TectonicSnapshot map, long seed) {
         this.map = map;
         this.side = side;
+        this.seed = seed;
         topology = new WorldTopology(side * 32, 32);
         boolean[] line = new boolean[distance.length];
         int count = 0;
@@ -96,6 +103,8 @@ final class TectonicRidgeLines {
         }
     }
 
+    List<PeakPair> peakPairs() { return List.copyOf(peakPairs); }
+
     private static long edgeId(int a, int b) {
         return ((long) Math.min(a, b) << 32) | Math.max(a, b);
     }
@@ -142,6 +151,7 @@ final class TectonicRidgeLines {
             peaks[i] = Math.min(TectonicMountains.MAX_RELIEF, p.height * rise * (0.18 + 0.82 * taper));
         }
         if (closed) peaks[last] = peaks[0];
+        shapeSummits(path, controls, peaks);
         for (int i = 0; i < last; i++) {
             Point a = controls[i], b = controls[i + 1];
             Point before = pathPoint(controls, i - 1, closed), after = pathPoint(controls, i + 2, closed);
@@ -172,6 +182,80 @@ final class TectonicRidgeLines {
         }
     }
 
+    private void shapeSummits(List<Integer> path, Point[] controls, double[] peaks) {
+        int last = controls.length - 1;
+        if (last < 8) return;
+        double[] along = new double[controls.length];
+        for (int i = 1; i <= last; i++) {
+            along[i] = along[i - 1] + Math.hypot(controls[i].x - controls[i - 1].x,
+                    controls[i].z - controls[i - 1].z);
+        }
+        double length = along[last];
+        if (length < 270) return;
+        var summits = new ArrayList<Summit>(3);
+        int limit = Math.min(3, 1 + (int) ((length - 270) / PEAK_SPACING));
+        for (int n = 0; n < limit; n++) {
+            int best = -1;
+            double bestScore = 0;
+            for (int i = 1; i < last; i++) {
+                if (along[i] < 100 || length - along[i] < 100 || peaks[i] < 50) continue;
+                boolean separated = true;
+                for (var summit : summits) {
+                    if (Math.abs(along[i] - along[summit.index]) < PEAK_SPACING) {
+                        separated = false;
+                        break;
+                    }
+                }
+                if (!separated) continue;
+                double score = peaks[i] + 28 * variation(path.get(i), 0x3847L);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = i;
+                }
+            }
+            if (best < 0) break;
+            int cell = path.get(best);
+            summits.add(new Summit(best, 65 + 45 * variation(cell, 0x75bdL),
+                    65 + 45 * variation(cell, 0x0cd1L), 25 + 20 * variation(cell, 0xef37L)));
+        }
+        if (summits.isEmpty()) return;
+
+        // Build height along the ridge itself. Shortened shoulders between summits
+        // leave room for passes, and the ends still match adjoining paths.
+        for (int i = 1; i < last; i++) {
+            double envelope = ease(Math.min(1, Math.min(along[i], length - along[i]) / 100));
+            double height = peaks[i] * (1 - 0.21 * envelope);
+            for (var summit : summits) {
+                double offset = along[i] - along[summit.index];
+                double footprint = 1 - Math.abs(offset) / (offset < 0 ? summit.before : summit.after);
+                if (footprint <= 0) continue;
+                double top = Math.min(TectonicMountains.MAX_RELIEF, peaks[i] + summit.rise);
+                height = mix(height, top, ease(footprint));
+            }
+            peaks[i] = height;
+        }
+        summits.sort(java.util.Comparator.comparingInt(Summit::index));
+        for (int i = 1; i < summits.size(); i++) {
+            int first = summits.get(i - 1).index, second = summits.get(i).index;
+            int saddle = first + 1;
+            for (int j = saddle + 1; j < second; j++) {
+                if (peaks[j] < peaks[saddle]) saddle = j;
+            }
+            peakPairs.add(new PeakPair(crestPoint(controls[first]), crestPoint(controls[saddle]),
+                    crestPoint(controls[second])));
+        }
+    }
+
+    private static CrestPoint crestPoint(Point p) {
+        return new CrestPoint((int) Math.round(p.x), (int) Math.round(p.z));
+    }
+
+    private double variation(int cell, long salt) {
+        long h = (seed ^ salt ^ cell * 0x9e3779b97f4a7c15L);
+        h = (h ^ (h >>> 30)) * 0xbf58476d1ce4e5b9L;
+        h = (h ^ (h >>> 27)) * 0x94d049bb133111ebL;
+        return ((h ^ (h >>> 31)) >>> 11) * 0x1.0p-53;
+    }
     private static Point pathPoint(Point[] path, int i, boolean closed) {
         int last = path.length - 1;
         if (!closed) return path[Math.max(0, Math.min(last, i))];

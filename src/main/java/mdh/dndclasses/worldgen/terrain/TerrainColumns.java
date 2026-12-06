@@ -1,6 +1,7 @@
 package mdh.dndclasses.worldgen.terrain;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Samples the same terrain column for blocks, biome selection and height queries. */
@@ -61,6 +62,8 @@ public final class TerrainColumns {
     }
 
     TectonicValleys valleys() { return valleys; }
+
+    List<TectonicRidgeLines.PeakPair> peakPairs() { return mountains.peakPairs(); }
 
     TectonicDetails.Features tectonicDetails(int x, int z) {
         return details.at(x, z);

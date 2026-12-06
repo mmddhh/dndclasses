@@ -27,7 +27,7 @@ final class TectonicWorldAtlas {
 
     static void schedule(Path saveRoot, long seed, TectonicSnapshot map) {
         Path dir = saveRoot.resolve("tectonic-preview").toAbsolutePath().normalize();
-        Path marker = dir.resolve("complete-v26-" + seed + ".txt");
+        Path marker = dir.resolve("complete-v27-" + seed + ".txt");
         if (Files.isRegularFile(marker) && Files.isRegularFile(dir.resolve("index.html"))) return;
         if (!EXPORTING.add(dir)) return;
         Thread worker = new Thread(() -> {
@@ -186,6 +186,7 @@ final class TectonicWorldAtlas {
             profile(html, columns, x, z, 0, 1, 320, "南北截面");
             stages(dir, html, columns, "ridge", x, z, 224);
         }
+        summitSample(dir, html, columns);
         if (snowGully >= 0) {
             int x = snowGully % side * 32 + 16, z = snowGully / side * 32 + 16;
             blockSample(dir, html, columns, "snow-gully", "高山雪槽", x, z);
@@ -301,6 +302,32 @@ final class TectonicWorldAtlas {
             return;
         }
         html.append("<p>本次抽样未找到下切达到两格的地表洞口。</p>");
+    }
+
+    private static void summitSample(Path dir, StringBuilder html, TerrainColumns columns) throws IOException {
+        TectonicRidgeLines.PeakPair best = null;
+        int drop = 0;
+        for (var pair : columns.peakPairs()) {
+            int first = columns.sample(pair.first().x(), pair.first().z()).ground();
+            int second = columns.sample(pair.second().x(), pair.second().z()).ground();
+            int saddle = columns.sample(pair.saddle().x(), pair.saddle().z()).ground();
+            int contrast = Math.min(first, second) - saddle;
+            if (contrast > drop) {
+                drop = contrast;
+                best = pair;
+            }
+        }
+        if (best == null) return;
+        blockSample(dir, html, columns, "summit-pair", "双峰与山鞍验收点", best.saddle().x(), best.saddle().z(), 720);
+        var topology = WorldTopology.standard();
+        html.append("<p>较低的峰比山鞍高 ").append(drop).append(" 格。</p><ol>");
+        for (var p : new TectonicRidgeLines.CrestPoint[]{best.first(), best.saddle(), best.second()}) {
+            var c = columns.sample(p.x(), p.z());
+            html.append("<li>地表 Y=").append(c.ground()).append(" · <code>/tp @s ")
+                    .append(topology.center(p.x())).append(' ').append(Math.max(c.ground(), c.water()) + 3)
+                    .append(' ').append(topology.center(p.z())).append("</code></li>");
+        }
+        html.append("</ol>");
     }
 
     private static void stages(Path dir, StringBuilder html, TerrainColumns columns, String id,

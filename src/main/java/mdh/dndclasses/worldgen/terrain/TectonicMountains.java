@@ -1,5 +1,7 @@
 package mdh.dndclasses.worldgen.terrain;
 
+import java.util.List;
+
 /** Mountains follow the white contour in the atlas. Distance inward supplies the ridge relief. */
 final class TectonicMountains {
     static final int HILL_START = 100;
@@ -25,8 +27,10 @@ final class TectonicMountains {
             sweep(distance, 1);
             sweep(distance, -1);
         }
-        ridges = new TectonicRidgeLines(distance, side, map);
+        ridges = new TectonicRidgeLines(distance, side, map, seed);
     }
+
+    List<TectonicRidgeLines.PeakPair> peakPairs() { return ridges.peakPairs(); }
 
     private void sweep(short[] field, int step) {
         int start = step > 0 ? 0 : side - 1;
@@ -178,7 +182,7 @@ final class TectonicMountains {
     private int snowLayers(int x, int z, double coverage, boolean legacy) {
         if (legacy) return (int) Math.round(8 * coverage);
         if (coverage < 0.0625) return 0;
-        return 1 + (int) Long.remainderUnsigned(snowHash(x, z, 0x218baL), 8);
+        return 4 + (int) Long.remainderUnsigned(snowHash(x, z, 0x218baL), 3);
     }
 
     private long snowHash(int x, int z, long salt) {

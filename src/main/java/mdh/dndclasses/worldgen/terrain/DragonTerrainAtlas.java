@@ -26,7 +26,7 @@ final class DragonTerrainAtlas {
 
     static void schedule(Path saveRoot, long seed) {
         Path directory = saveRoot.resolve("dragon-terrain-preview").resolve("seed-" + seed);
-        Path marker = directory.resolve("complete-" + seed + ".txt");
+        Path marker = directory.resolve("complete-v2-" + seed + ".txt");
         if (Files.exists(marker) || !RUNNING.add(marker)) return;
         EXECUTOR.execute(() -> {
             try {

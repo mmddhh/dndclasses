@@ -156,12 +156,23 @@ final class TectonicFaultLines {
             double t = (at - stations[edge - 1]) / (stations[edge] - stations[edge - 1]);
             Point before = guide[Math.max(0, edge - 2)], after = guide[Math.min(n - 1, edge + 1)];
             double run = before.distance(after);
-            double turn = Math.min(38, spacing * 0.33) * joint(salt + i * 7);
+            double turn = Math.min(13, spacing * 0.13) * joint(salt + i * 7);
             Point point = new Point(mix(a.x, b.x, t), mix(a.z, b.z, t));
             knots.add(run < 1 ? point : point.offset((before.z - after.z) * turn / run, (after.x - before.x) * turn / run));
             at += spacing * (1 + 0.50 * joint(salt + i * 11));
         }
         knots.add(guide[n - 1]);
+        // Bevel the sharpest bends without turning the fracture into a meandering river.
+        for (int i = knots.size() - 2; i > 0; i--) {
+            Point a = knots.get(i - 1), b = knots.get(i), c = knots.get(i + 1);
+            double incoming = a.distance(b), outgoing = b.distance(c);
+            if (incoming < 1 || outgoing < 1) continue;
+            double cosine = ((b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z)) / (incoming * outgoing);
+            if (cosine >= 0.68) continue;
+            double run = Math.min(28, 0.27 * Math.min(incoming, outgoing));
+            knots.set(i, new Point(mix(b.x, a.x, run / incoming), mix(b.z, a.z, run / incoming)));
+            knots.add(i + 1, new Point(mix(b.x, c.x, run / outgoing), mix(b.z, c.z, run / outgoing)));
+        }
         Point[] center = knots.toArray(Point[]::new);
         int pieces = center.length - 1;
 
@@ -261,10 +272,45 @@ final class TectonicFaultLines {
             along = g.along + t * g.length;
         }
         if (best == null) return Rift.NONE;
+        if (!legacy) {
+            // Blend complete cross sections, including their basin depth, where axis
+            // segments compete. The closest axis alone is discontinuous at tight bends.
+            double sum = 0, strength = 0, depth = 0, ax = 0, az = 0, nx = 0, nz = 0, active = 0;
+            for (var g : nearby) {
+                double u = delta(g.start.x, x), v = delta(g.start.z, z);
+                double t = unit((u * g.dx + v * g.dz) / (g.length * g.length));
+                double ex = u - t * g.dx, ez = v - t * g.dz;
+                double squared = ex * ex + ez * ez;
+                double distance = Math.sqrt(squared);
+                if (distance >= RIFT_REACH) continue;
+                double weight = ease((RIFT_REACH - distance) / 24) * g.length
+                        * Math.exp((nearest - squared) / 1344);
+                if (weight < 1e-10) continue;
+                sum += weight;
+                double lateral = (g.dx * v - g.dz * u) / g.length;
+                Rift section = section(g, distance, lateral, g.along + t * g.length, t, false);
+                double influence = weight * section.strength;
+                if (influence == 0) continue;
+                active += influence;
+                strength += influence;
+                depth += influence * section.depth;
+                ax += influence * (x - ex);
+                az += influence * (z - ez);
+                nx += influence * section.nx;
+                nz += influence * section.nz;
+            }
+            return active == 0 ? Rift.NONE : new Rift(strength / sum, depth / active,
+                    (int) Math.round(ax / active), (int) Math.round(az / active), nx / active, nz / active);
+        }
+        return section(best, Math.abs(signed), signed, along, projection, true);
+    }
+
+    private static Rift section(Graben best, double distance, double signed, double along,
+                                double projection, boolean legacy) {
         double station = along / 560;
         int band = (int) station;
         double skew = mix(joint(best.salt + band * 31), joint(best.salt + (band + 1) * 31), ease(station - band));
-        double k = skew * Math.signum(signed);
+        double k = skew * (legacy ? Math.signum(signed) : Math.max(-1, Math.min(1, signed / 24)));
         double floor = 48 + 20 * k;
         double shoulder = 85 + 54 * k;
         double depth = 48 - 12 * skew * Math.max(-1, Math.min(1, signed / 48));
@@ -285,7 +331,7 @@ final class TectonicFaultLines {
             double tilt = skew * Math.max(-1, Math.min(1, signed / Math.max(1, floor)));
             depth = (21 + transfer * (24 + 31 * scale)) * (1 - 0.29 * tilt);
         }
-        double strength = ease(1 - (Math.abs(signed) - floor) / shoulder);
+        double strength = ease(1 - (distance - floor) / shoulder);
         if (!best.closed) strength *= ease(Math.min(along, best.total - along) / 180);
         // A gently tilted floor is deepest next to the steeper border fault.
         return strength <= 0 ? Rift.NONE : new Rift(strength, depth,
@@ -312,9 +358,9 @@ final class TectonicFaultLines {
         // Both segments meet at the angle bisector. Bound the miter for near reversals.
         double divisor = Math.max(0.85, 1 + ax * bx + az * bz);
         double nx = (ax + bx) / divisor, nz = (az + bz) / divisor;
-        double limit = 0.26 * Math.min(incoming, outgoing);
-        double left = Math.min(9 + 3 * joint(salt), limit);
-        double right = Math.min(9 + 3 * joint(salt + 151), limit);
+        double limit = 0.46 * Math.min(incoming, outgoing);
+        double left = Math.min(13 + 5 * joint(salt), limit);
+        double right = Math.min(13 + 5 * joint(salt + 151), limit);
         return new Cut(p, p.offset(nx * left, nz * left), p.offset(-nx * right, -nz * right), tip);
     }
 
@@ -364,11 +410,25 @@ final class TectonicFaultLines {
             double edge = a * s.edgeA + b * s.edgeB + c * s.edgeC;
             double tip = a * s.tipA + b * s.tipB + c * s.tipC;
             // Keep a narrow but rasterizable deep floor when the center cuts diagonally.
-            double flank = Math.min(1, Math.max(0, (1 - edge) / 0.82));
-            double depth = tip * flank * (1.35 - 0.35 * flank);
+            double flank = unit((1 - edge) / 0.86);
+            // Rock benches and rubble aprons vary along the fracture and by elevation.
+            // Anchor the modulation at both ends to keep the rim and deep floor connected.
+            double bedding = bedding(x, z);
+            double middle = 0.43 + 0.16 * bedding;
+            double bench = ease((flank - middle) / 0.24);
+            double upper = ease(flank / 0.46);
+            double profile = 0.62 * ease(flank) + 0.20 * upper + 0.18 * bench;
+            double depth = tip * profile;
             best = Math.max(best, Math.min(1, depth));
         }
         return best;
+    }
+
+    private double bedding(int x, int z) {
+        int col = x / CELL, row = z / CELL;
+        double u = ease((x % CELL) / (double) CELL), v = ease((z % CELL) / (double) CELL);
+        return mix(mix(joint(key(col, row)), joint(key(col + 1, row)), u),
+                mix(joint(key(col, row + 1)), joint(key(col + 1, row + 1)), u), v);
     }
 
     private static double joint(int n) {

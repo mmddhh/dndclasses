@@ -84,6 +84,34 @@ final class TectonicMountains {
         return MOUNTAIN_START + shoulder + ridge * (1 - shoulder / MAX_RELIEF);
     }
 
+    double foothill(int x, int z, double original) {
+        if (original <= HILL_START) return 0;
+        var ridge = ridges.profile(x, z);
+        double apron = 1 - fade(clamp((ridge.distance() - 55) / 130));
+        return 17 * apron * fade(clamp((original - HILL_START) / 48))
+                * (1 - fade(clamp((original - MOUNTAIN_START) / 38)));
+    }
+
+    double slopeAdjustment(int x, int z, double original, TectonicSnapshot map) {
+        if (original < 85) return 0;
+        double gx = map.continuousGround(x + 12, z) - map.continuousGround(x - 12, z);
+        double gz = map.continuousGround(x, z + 12) - map.continuousGround(x, z - 12);
+        double run = Math.hypot(gx, gz);
+        if (run < 0.42) return 0;
+        // Displace existing contours along the fall line. Stretch the field along
+        // that line so ribs and hollows run downhill instead of forming round bumps.
+        double gxUnit = gx / run, gzUnit = gz / run;
+        double cross = noise(x * 2.25 + 517, z + 193, 112);
+        double across = noise(x - 139, z * 2.25 - 317, 112);
+        double shift = 40 * mix(cross, across, gxUnit * gxUnit) * fade(clamp((run - 0.42) / 2.7));
+        double px = x + gxUnit * shift, pz = z + gzUnit * shift;
+        int ix = (int) Math.floor(px), iz = (int) Math.floor(pz);
+        double u = px - ix, v = pz - iz;
+        double displaced = mix(mix(map.continuousGround(ix, iz), map.continuousGround(ix + 1, iz), u),
+                mix(map.continuousGround(ix, iz + 1), map.continuousGround(ix + 1, iz + 1), u), v);
+        return Math.max(-9, Math.min(9, displaced - original)) * fade(clamp((original - 85) / 15));
+    }
+
     private static double shelf(double base) {
         double foot = PLATEAU_START - 20;
         if (base <= foot) return base;

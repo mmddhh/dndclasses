@@ -333,7 +333,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         }
         return switch (column.biome()) {
             case DESERT, BEACH -> SAND;
-            case MOUNTAINS -> STONE;
+            case MOUNTAINS -> column.exposedRock() ? STONE : GRASS;
             case PLATEAU -> snowJitter(x * 3, z * 3) > 0.67 ? STONE : GRASS;
             default -> GRASS;
         };

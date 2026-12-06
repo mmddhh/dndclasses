@@ -70,6 +70,10 @@ final class TectonicComparison {
         if (rift != null) compare(dir, html, "rift", "断陷盆地与门槛", rift.x(), rift.z(), 1, 1, old, bare, full);
         var chasm = map.faultView();
         if (chasm != null) compare(dir, html, "chasm", "狭深巨壑", chasm.x(), chasm.z(), 1, 1, old, bare, full);
+        if (seed == 4978040436583928044L) {
+            compare(dir, html, "snow-wall", "原雪地断墙", 24880, 1518, -1, -3, 24870, 1575, old, bare, full);
+            compare(dir, html, "chasm-bend", "原巨壑急弯", -30723, -18067, -2, 1, old, bare, full);
+        }
         Files.writeString(dir.resolve("landforms.html"), html.append("</html>"));
     }
 
@@ -115,6 +119,9 @@ final class TectonicComparison {
         for (int j = 0; j < SIZE; j++) for (int i = 0; i < SIZE; i++) {
             var c = cols.sample(x + (i - SIZE / 2) * STEP, z + (j - SIZE / 2) * STEP);
             int shade = 5 * (ground[j + 1][i] - ground[j][i + 1]);
+            if (i > 0 && j > 0) {
+                shade = (shade + 5 * (ground[j + 1][i - 1] - ground[j - 1][i + 1])) / 3;
+            }
             image.setRGB(i, j, color(c, shade, detail));
         }
         return image;

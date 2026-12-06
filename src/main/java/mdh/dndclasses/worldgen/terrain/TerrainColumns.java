@@ -16,7 +16,7 @@ public final class TerrainColumns {
 
     public record Column(int ground, int water, boolean river, TerrainModel.Biome biome,
                          double groundTemperature, double waterTemperature, boolean bank, int caveCover,
-                         boolean alpineIce, int boulder, int snowLayers) {
+                         boolean alpineIce, int boulder, int snowLayers, boolean exposedRock) {
     }
 
     private static final class Cache {
@@ -117,6 +117,12 @@ public final class TerrainColumns {
                 upland = original >= TectonicMountains.PLATEAU_START
                         ? TerrainModel.Biome.PLATEAU : TerrainModel.Biome.HILLS;
             }
+            if (!legacy && !bank) {
+                double foothill = mountains.foothill(x, z, original);
+                double adjustment = mountains.slopeAdjustment(x, z, original, snapshot);
+                double crestProtection = slope == null ? 1 : Math.max(0.15, slope.textureWeight());
+                surface += (foothill + adjustment * crestProtection) * sample.buffer();
+            }
             double valleyCut = 0;
             if (!legacy && !bank && sample.riverClearance() > 0) {
                 valleyCut = valleys.cut(x, z, surface) * Math.min(sample.riverClearance(), sample.buffer());
@@ -203,9 +209,16 @@ public final class TerrainColumns {
                 : lowland <= -2.5 ? TerrainModel.Biome.TUNDRA
                 : lowland > 17 && humidity < 0.32 ? TerrainModel.Biome.DESERT
                 : humidity > 0.55 ? TerrainModel.Biome.FOREST : TerrainModel.Biome.PLAINS;
+        boolean exposedRock = false;
+        if (biome == TerrainModel.Biome.MOUNTAINS) {
+            double rise = surface - snapshot.continuousGround(x, z);
+            double gx = snapshot.continuousGround(x + 8, z) - snapshot.continuousGround(x - 8, z);
+            double gz = snapshot.continuousGround(x, z + 8) - snapshot.continuousGround(x, z - 8);
+            exposedRock = legacy || fault || rise > 18 || ground >= 192 || Math.hypot(gx, gz) > 8;
+        }
         return new Column(ground, water, sample.river(), biome, temperature,
                 water > ground ? snowTemperature(lowland, water) : 0, bank,
-                bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder, snow);
+                bank || fault ? HEIGHT : water > ground ? 14 : mouth ? 1 : 6 + boulder, ice, boulder, snow, exposedRock);
     }
 
     private static boolean riftBiome(TerrainModel.Biome biome, int ground) {
@@ -233,7 +246,8 @@ public final class TerrainColumns {
         }
         TerrainModel.Biome biome = resolver.biomeAt(x, z, ground);
         return new Column(ground, water, river, biome, model.temperature(x, z, ground),
-                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6, false, 0, -1);
+                water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6,
+                false, 0, -1, biome == TerrainModel.Biome.MOUNTAINS);
     }
 
     private static double snowTemperature(double seaTemperature, double y) {

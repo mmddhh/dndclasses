@@ -192,6 +192,7 @@ final class TectonicWorldAtlas {
             stages(dir, html, columns, "snow-gully", x, z, 112);
         } else html.append("<p>未找到带高山冰的雪槽采样点。</p>");
         if (seed == 4978040436583928044L) {
+            snowComparison(dir, html, columns, "snow-step", "截图雪层与台阶", 28282, 1444);
             blockSample(dir, html, columns, "shore-grid-seam", "截图湖岸复测 · 区块边缘", 26931, 2608, 160);
             blockSample(dir, html, columns, "shore-wall", "截图湖岸复测 · 原挡墙", 26407, 2208, 112);
             profile(html, columns, 26407, 2208, 0, 1, 56, "原挡墙南北剖面");

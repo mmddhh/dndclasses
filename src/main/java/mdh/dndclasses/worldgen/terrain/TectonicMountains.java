@@ -168,7 +168,7 @@ final class TectonicMountains {
         double hollow = (west + east + north + south) / 4 - center;
         double retention = 1 - 0.66 * fade(clamp((steep - 0.45) / 1.15));
         retention *= 1 - fade(clamp((steep - 1.65) / 0.75));
-        int layers = snowLayers(x, z, amount, legacy);
+        int layers = snowLayers(x, z, amount * retention, legacy);
         // A flat cross-section trough can hold ice. A single negative texture value cannot.
         boolean ice = temperature <= -8 && steep < 0.30 && hollow > 1.6
                 && Math.max(Math.min(west, east), Math.min(north, south)) > center + 2;
@@ -177,7 +177,7 @@ final class TectonicMountains {
 
     private int snowLayers(int x, int z, double coverage, boolean legacy) {
         if (legacy) return (int) Math.round(8 * coverage);
-        if (coverage <= 0) return 0;
+        if (coverage < 0.0625) return 0;
         return 1 + (int) Long.remainderUnsigned(snowHash(x, z, 0x218baL), 8);
     }
 

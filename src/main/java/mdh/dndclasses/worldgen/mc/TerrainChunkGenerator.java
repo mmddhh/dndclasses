@@ -310,6 +310,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
 
     private static BlockState groundState(TerrainColumns sampler, TerrainColumns.Column column, int x, int z) {
         if (column.alpineIce()) return PACKED_ICE;
+        if (sampler.snowStepFace(x, z, column)) return SNOW;
         if (column.boulder() > 0) {
             return column.groundTemperature() > 0 && snowJitter(x * 19, z * 19) > 0 ? MOSSY_STONE : STONE;
         }

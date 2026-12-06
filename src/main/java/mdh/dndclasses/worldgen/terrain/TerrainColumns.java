@@ -77,6 +77,17 @@ public final class TerrainColumns {
         return local.columns.computeIfAbsent(key(wx, wz), ignored -> sample(wx, wz, local));
     }
 
+    /** Cover the exposed block face where adjacent snowy ground drops exactly one block. */
+    public boolean snowStepFace(int x, int z, Column upper) {
+        if (geomorphology != Geomorphology.FULL || upper.snowLayers() <= 0) return false;
+        return snowyStep(upper, sample(x - 1, z)) || snowyStep(upper, sample(x + 1, z))
+                || snowyStep(upper, sample(x, z - 1)) || snowyStep(upper, sample(x, z + 1));
+    }
+
+    private static boolean snowyStep(Column upper, Column lower) {
+        return upper.ground() - lower.ground() == 1 && lower.snowLayers() > 0;
+    }
+
     record SurfaceStages(double original, double shaped, double textured, double basin,
                          double cave, double finalSurface, int blocks) {}
 

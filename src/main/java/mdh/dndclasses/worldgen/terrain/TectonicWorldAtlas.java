@@ -451,10 +451,7 @@ final class TectonicWorldAtlas {
             for (int dx = 0; dx < size; dx++) {
                 var c = columns.sample(x + dx * span / size - span / 2, z + dz * span / size - span / 2);
                 int tone = Math.max(0, Math.min(155, 25 + (c.ground() - 63) / 2));
-                int rgb = c.water() > c.ground() ? c.river() ? 0x39c7ee : 0x3e82c9
-                        : c.bank() ? 0xcbbc8e : c.alpineIce() ? 0x9cd0e4 : c.boulder() > 0 ? 0x777c71
-                        : c.biome() == TerrainModel.Biome.PLATEAU ? (75 + tone) << 16 | (68 + tone) << 8 | (38 + tone)
-                        : (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
+                int rgb = blockColor(c, tone);
                 if (snow && c.snowLayers() > 0) {
                     int tint = 165 + 10 * c.snowLayers();
                     rgb = tint << 16 | tint << 8 | Math.min(255, tint + 8);
@@ -471,6 +468,21 @@ final class TectonicWorldAtlas {
         html.append("<p><code>/tp @s ").append(topology.center(x)).append(' ').append(landing)
                 .append(' ').append(topology.center(z)).append("</code></p><img src=\"").append(name)
                 .append("\" alt=\"").append(label).append("\">");
+    }
+
+    private static int blockColor(TerrainColumns.Column c, int tone) {
+        if (c.water() > c.ground()) return c.river() ? 0x39c7ee : 0x3e82c9;
+        if (c.bank()) return 0xcbbc8e;
+        if (c.alpineIce()) return 0x9cd0e4;
+        if (c.boulder() > 0) return 0x777c71;
+        if (c.exposedRock()) {
+            int shade = Math.min(185, 82 + tone / 2);
+            return shade << 16 | (shade + 2) << 8 | (shade + 5);
+        }
+        if (c.biome() == TerrainModel.Biome.PLATEAU) {
+            return (75 + tone) << 16 | (68 + tone) << 8 | (38 + tone);
+        }
+        return (55 + tone) << 16 | (90 + tone) << 8 | (59 + tone);
     }
 
     private static void write(Path path, TectonicSnapshot map, int x0, int z0, int width, int height,

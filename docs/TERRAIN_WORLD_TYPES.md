@@ -13,9 +13,10 @@ world-preset definition and normal tag entry, so the world-type screen offers
 **Epic-Terrain (Default World)**. The selected preset still uses minecraft:overworld;
 Epic-Terrain supplies the active noise settings and biome data.
 
-Run scripts/install-epic-terrain-dev.ps1 to copy the licensed development pack into the
-Forge run directory's global data-pack list. In world creation, enable Epic-Terrain from
-the Data Packs screen and reload the list; then choose **Epic-Terrain (Default World)**.
+Run scripts/install-epic-terrain-dev.ps1 to stage the licensed development pack and create
+run/datapacks/Epic-Terrain-1.20.1.zip. On the Create World screen, open **Data Packs** and
+drag that zip into the Minecraft window. Enable it and reload the list; then choose
+**Epic-Terrain (Default World)**.
 When a Dragon Terrain world loads, its height atlas is exported under that world's
 dragon-terrain-preview/seed-<seed>/index.html.
 

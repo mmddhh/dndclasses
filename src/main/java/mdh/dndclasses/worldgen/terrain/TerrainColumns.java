@@ -274,10 +274,25 @@ public final class TerrainColumns {
             int depth = 2 + (int) Math.round((1.0D - across * across) * Math.min(5, hit.widthBlocks() / 8));
             ground = Math.min(ground, water - depth);
         }
-        TerrainModel.Biome biome = resolver.biomeAt(x, z, ground);
+        TerrainModel.Biome biome = style == TerrainStyle.DRAGON
+                ? dragonBiome(x, z, ground, river, water) : resolver.biomeAt(x, z, ground);
         return new Column(ground, water, river, biome, model.temperature(x, z, ground),
                 water > ground ? model.temperature(x, z, water) : 0.0D, false, water > ground ? 14 : 6,
                 false, 0, -1, biome == TerrainModel.Biome.MOUNTAINS);
+    }
+
+    private TerrainModel.Biome dragonBiome(int x, int z, int ground, boolean river, int water) {
+        if (water > ground && ground < SEA_LEVEL) return TerrainModel.Biome.OCEAN;
+        if (river || water > ground) return TerrainModel.Biome.RIVER;
+        if (ground >= 185) return TerrainModel.Biome.MOUNTAINS;
+        if (ground >= 145) return TerrainModel.Biome.PLATEAU;
+        if (ground >= 105) return TerrainModel.Biome.HILLS;
+        double temperature = model.temperature(x, z, ground);
+        double humidity = model.humidity(x, z);
+        if (temperature < -2.5) return TerrainModel.Biome.TUNDRA;
+        if (temperature > 17 && humidity < 0.32) return TerrainModel.Biome.DESERT;
+        if (humidity > 0.55) return TerrainModel.Biome.FOREST;
+        return TerrainModel.Biome.PLAINS;
     }
 
     private static double snowTemperature(double seaTemperature, double y) {

@@ -32,12 +32,12 @@ final class DragonTerrain {
             base = TerrainModel.SEA_LEVEL - 30 - 145 * deep;
         } else {
             double interior = smooth(0.0, 1.0, land);
-            base = TerrainModel.SEA_LEVEL - 28 + 175 * interior;
+            base = TerrainModel.SEA_LEVEL - 14 + 105 * interior;
             base += 12 * noise(wx, wz, 1960, 0x75706c616e64L) * interior;
         }
 
         Boundary boundary = boundary(wx, wz);
-        double distance = Math.min(1, boundary.distance / 7600.0);
+        double distance = Math.min(1, boundary.distance / 4700.0);
         double belt = 1 - smooth(0.05, 1, distance);
         double convergence = smooth(0.18, 0.82, boundary.convergence);
         double collision = belt * convergence * land;
@@ -48,8 +48,8 @@ final class DragonTerrain {
                 + 0.15 * noise(wx, wz, 980, 0x696e72696467L)
                 + 0.10 * noise(wx, wz, 490, 0x73756272696467L);
         double summitTexture = Math.max(0, noise(wx, wz, 245, 0x616c70696e65L));
-        double relief = collision * (45 + 108 * Math.max(0.12, mountainField)
-                + 52 * summitTexture);
+        double relief = collision * (35 + 90 * Math.max(0.12, mountainField)
+                + 45 * summitTexture);
 
         // Cratons lift far inland and subside toward the coast, while allowing broad basins.
         double craton = Math.max(0, noise(wx, wz, 7840, 0x637261746f6eL));

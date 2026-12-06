@@ -37,9 +37,9 @@ final class DragonTerrain {
         }
 
         Boundary boundary = boundary(wx, wz);
-        double distance = Math.min(1, boundary.distance / 3100.0);
+        double distance = Math.min(1, boundary.distance / 1750.0);
         double belt = 1 - smooth(0.05, 1, distance);
-        double convergence = smooth(0.18, 0.82, boundary.convergence);
+        double convergence = smooth(0.08, 0.65, boundary.convergence);
         double collision = belt * convergence * land;
 
         // Broad collision shoulders merge into a noisy, branching alpine core.
@@ -48,8 +48,8 @@ final class DragonTerrain {
                 + 0.15 * noise(wx, wz, 1960, 0x696e72696467L)
                 + 0.10 * noise(wx, wz, 980, 0x73756272696467L);
         double summitTexture = Math.max(0, noise(wx, wz, 980, 0x616c70696e65L));
-        double relief = collision * (35 + 90 * Math.max(0.12, mountainField)
-                + 25 * summitTexture);
+        double relief = collision * (48 + 125 * Math.max(0.12, mountainField)
+                + 40 * summitTexture);
 
         // Cratons lift far inland and subside toward the coast, while allowing broad basins.
         double craton = Math.max(0, noise(wx, wz, 7840, 0x637261746f6eL));

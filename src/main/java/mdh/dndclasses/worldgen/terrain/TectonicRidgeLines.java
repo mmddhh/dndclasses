@@ -11,7 +11,7 @@ final class TectonicRidgeLines {
     private static final int[] X = {0, 1, 1, 1, 0, -1, -1, -1};
     private static final int[] Z = {-1, -1, 0, 1, 1, 1, 0, -1};
     private static final int REACH = 192;
-    private static final int PEAK_SPACING = 320;
+    private static final int PEAK_SPACING = 480;
     private final Map<Integer, List<Segment>> buckets = new HashMap<>();
     private final List<PeakPair> peakPairs = new ArrayList<>();
     private final int side;
@@ -216,8 +216,8 @@ final class TectonicRidgeLines {
             }
             if (best < 0) break;
             int cell = path.get(best);
-            summits.add(new Summit(best, 48 + 38 * variation(cell, 0x75bdL),
-                    48 + 38 * variation(cell, 0x0cd1L), 42 + 48 * variation(cell, 0xef37L)));
+            summits.add(new Summit(best, 135 + 65 * variation(cell, 0x75bdL),
+                    92 + 62 * variation(cell, 0x0cd1L), 42 + 48 * variation(cell, 0xef37L)));
         }
         if (summits.isEmpty()) return List.of();
 

@@ -60,7 +60,7 @@ public final class TerrainDensity {
             column.z = z;
             column.targetHeight = dragonTerrain == null
                     ? landform.targetHeight(x, z) : dragonTerrain.height(x, z);
-            column.roughness = landform.roughness(x, z);
+            column.roughness = dragonTerrain == null ? landform.roughness(x, z) : 1.0D;
         }
         if (dragonTerrain != null) {
             double broad = gradient3(wx, y, wz, 640, 0x647261676f6eL) * 0.11D;

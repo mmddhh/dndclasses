@@ -29,7 +29,7 @@ public final class RegionalHydrology {
                            double startLevel, double endLevel) {
     }
 
-    private record RegionKey(long seed, int x, int z) {
+    private record RegionKey(long seed, TerrainStyle style, int x, int z) {
     }
 
     private record Region(Map<Long, List<Segment>> buckets, Map<Long, Integer> lakes) {
@@ -46,10 +46,14 @@ public final class RegionalHydrology {
     }
 
     public static Hit hit(int x, int z, long seed) {
-        return hit(x, z, seed, Integer.MAX_VALUE);
+        return hit(x, z, seed, Integer.MAX_VALUE, TerrainStyle.INITIAL);
     }
 
     static Hit hit(int x, int z, long seed, int ground) {
+        return hit(x, z, seed, ground, TerrainStyle.INITIAL);
+    }
+
+    static Hit hit(int x, int z, long seed, int ground, TerrainStyle style) {
         int wx = TOPOLOGY.wrap(x);
         int wz = TOPOLOGY.wrap(z);
         Segment best = null;
@@ -59,7 +63,7 @@ public final class RegionalHydrology {
             for (int rx = regionAt(wx - EDGE_MARGIN); rx <= regionAt(wx + EDGE_MARGIN); rx++) {
                 int px = wx - Math.floorDiv(rx, REGIONS) * SIDE;
                 int pz = wz - Math.floorDiv(rz, REGIONS) * SIDE;
-                Region region = region(new RegionKey(seed, Math.floorMod(rx, REGIONS),
+                Region region = region(new RegionKey(seed, style, Math.floorMod(rx, REGIONS),
                         Math.floorMod(rz, REGIONS)));
                 Integer lake = region.lakes().get(key(Math.floorDiv(px, CELL_BLOCKS),
                         Math.floorDiv(pz, CELL_BLOCKS)));
@@ -103,7 +107,7 @@ public final class RegionalHydrology {
         CompletableFuture<Region> result = cachedRegion(key, pending);
         if (result == pending) {
             try {
-                pending.complete(build(key.x(), key.z(), key.seed()));
+                pending.complete(build(key.x(), key.z(), key.seed(), key.style()));
             } catch (RuntimeException | Error failure) {
                 pending.completeExceptionally(failure);
                 synchronized (CACHE) {
@@ -123,8 +127,8 @@ public final class RegionalHydrology {
         return result.join();
     }
 
-    private static Region build(int regionX, int regionZ, long seed) {
-        TerrainDensity density = new TerrainDensity(TOPOLOGY, seed);
+    private static Region build(int regionX, int regionZ, long seed, TerrainStyle style) {
+        TerrainDensity density = new TerrainDensity(TOPOLOGY, seed, style);
         TerrainModel climate = new TerrainModel(TOPOLOGY, seed);
         int baseX = regionX * REGION_BLOCKS;
         int baseZ = regionZ * REGION_BLOCKS;

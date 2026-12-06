@@ -264,7 +264,7 @@ public final class TerrainColumns {
         if (snapshot != null) return tectonicColumn(x, z, null);
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;
-        RegionalHydrology.Hit hit = RegionalHydrology.hit(x, z, seed, ground);
+        RegionalHydrology.Hit hit = RegionalHydrology.hit(x, z, seed, ground, style);
         if (hit != null && hit.lake()) water = Math.max(water, hit.waterLevel());
         boolean river = hit != null && !hit.lake()
                 && (ground >= SEA_LEVEL || hit.waterLevel() > SEA_LEVEL);

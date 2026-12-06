@@ -11,7 +11,7 @@ final class TectonicRidgeLines {
     private static final int[] X = {0, 1, 1, 1, 0, -1, -1, -1};
     private static final int[] Z = {-1, -1, 0, 1, 1, 1, 0, -1};
     private static final int REACH = 192;
-    private static final int PEAK_SPACING = 240;
+    private static final int PEAK_SPACING = 320;
     private final Map<Integer, List<Segment>> buckets = new HashMap<>();
     private final List<PeakPair> peakPairs = new ArrayList<>();
     private final int side;
@@ -216,8 +216,8 @@ final class TectonicRidgeLines {
             }
             if (best < 0) break;
             int cell = path.get(best);
-            summits.add(new Summit(best, 65 + 45 * variation(cell, 0x75bdL),
-                    65 + 45 * variation(cell, 0x0cd1L), 25 + 20 * variation(cell, 0xef37L)));
+            summits.add(new Summit(best, 48 + 38 * variation(cell, 0x75bdL),
+                    48 + 38 * variation(cell, 0x0cd1L), 42 + 48 * variation(cell, 0xef37L)));
         }
         if (summits.isEmpty()) return List.of();
 
@@ -225,7 +225,7 @@ final class TectonicRidgeLines {
         // leave room for passes, and the ends still match adjoining paths.
         for (int i = 1; i < last; i++) {
             double envelope = ease(Math.min(1, Math.min(along[i], length - along[i]) / 100));
-            double height = peaks[i] * (1 - 0.21 * envelope);
+            double height = peaks[i] * (1 - 0.14 * envelope);
             for (var summit : summits) {
                 double offset = along[i] - along[summit.index];
                 double footprint = 1 - Math.abs(offset) / (offset < 0 ? summit.before : summit.after);
@@ -249,7 +249,9 @@ final class TectonicRidgeLines {
     }
 
     private void addSpurs(Point[] controls, double[] peaks, List<Summit> summits) {
-        for (var summit : summits) {
+        for (int n = 0; n < summits.size(); n++) {
+            var summit = summits.get(n);
+            if (variation(summit.index, 0x5b13L) < 0.38) continue;
             int i = summit.index;
             Point center = controls[i], before = controls[i - 1], after = controls[i + 1];
             double tx = after.x - before.x, tz = after.z - before.z;
@@ -257,15 +259,16 @@ final class TectonicRidgeLines {
             tx /= length;
             tz /= length;
             double nx = -tz, nz = tx;
-            double branchLength = 190 + 105 * variation((int) Math.round(center.x + center.z), 0x9a61L);
+            double branchLength = 150 + 110 * variation((int) Math.round(center.x + center.z), 0x9a61L);
             double drift = (variation(i + (int) center.x, 0x4f21L) - 0.5) * 150;
-            for (int side : new int[]{-1, 1}) {
+            int side = variation(i, 0x19c7L) < 0.5 ? -1 : 1;
+            {
                 double endX = center.x + side * nx * branchLength + tx * drift;
                 double endZ = center.z + side * nz * branchLength + tz * drift;
                 double controlX = center.x + side * nx * branchLength * 0.53 + tx * drift * 0.35;
                 double controlZ = center.z + side * nz * branchLength * 0.53 + tz * drift * 0.35;
                 Point previous = center;
-                double previousHeight = peaks[i] * 0.54;
+                double previousHeight = peaks[i] * 0.38;
                 int pieces = 5;
                 for (int part = 1; part <= pieces; part++) {
                     double t = (double) part / pieces, inverse = 1 - t;
@@ -273,7 +276,7 @@ final class TectonicRidgeLines {
                             inverse * inverse * center.z + 2 * inverse * t * controlZ + t * t * endZ, 0);
                     double dx = next.x - previous.x, dz = next.z - previous.z;
                     double squared = dx * dx + dz * dz;
-                    double nextHeight = peaks[i] * 0.54 * Math.pow(1 - t, 0.82);
+                    double nextHeight = peaks[i] * 0.38 * Math.pow(1 - t, 0.82);
                     if (squared > 1e-6) {
                         double mx = (previous.x + next.x) * 0.5, mz = (previous.z + next.z) * 0.5;
                         double nxSide = -dz / Math.sqrt(squared), nzSide = dx / Math.sqrt(squared);

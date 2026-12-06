@@ -37,25 +37,25 @@ final class DragonTerrain {
         }
 
         Boundary boundary = boundary(wx, wz);
-        double distance = Math.min(1, boundary.distance / 4700.0);
+        double distance = Math.min(1, boundary.distance / 3100.0);
         double belt = 1 - smooth(0.05, 1, distance);
         double convergence = smooth(0.18, 0.82, boundary.convergence);
         double collision = belt * convergence * land;
 
         // Broad collision shoulders merge into a noisy, branching alpine core.
         double mountainField = 0.52
-                + 0.23 * noise(wx, wz, 1960, 0x6d6f756e7461L)
-                + 0.15 * noise(wx, wz, 980, 0x696e72696467L)
-                + 0.10 * noise(wx, wz, 490, 0x73756272696467L);
-        double summitTexture = Math.max(0, noise(wx, wz, 490, 0x616c70696e65L));
+                + 0.23 * noise(wx, wz, 3920, 0x6d6f756e7461L)
+                + 0.15 * noise(wx, wz, 1960, 0x696e72696467L)
+                + 0.10 * noise(wx, wz, 980, 0x73756272696467L);
+        double summitTexture = Math.max(0, noise(wx, wz, 980, 0x616c70696e65L));
         double relief = collision * (35 + 90 * Math.max(0.12, mountainField)
                 + 25 * summitTexture);
 
         // Cratons lift far inland and subside toward the coast, while allowing broad basins.
         double craton = Math.max(0, noise(wx, wz, 7840, 0x637261746f6eL));
-        double upland = land * Math.max(0, continentalness) * 34 * craton;
-        double roughness = land * (7 * noise(wx, wz, 980, 0x65726f73696f6eL)
-                + 2 * noise(wx, wz, 245, 0x73757266616365L));
+        double upland = land * Math.max(0, continentalness) * 24 * craton;
+        double roughness = land * (6 * noise(wx, wz, 1960, 0x65726f73696f6eL)
+                + 1.5 * noise(wx, wz, 980, 0x73757266616365L));
         return Math.max(TerrainColumns.MIN_Y + 8,
                 Math.min(390, base + relief + upland + roughness));
     }

@@ -307,11 +307,20 @@ final class TectonicWorldAtlas {
     private static void summitSample(Path dir, StringBuilder html, TerrainColumns columns) throws IOException {
         TectonicRidgeLines.PeakPair best = null;
         int drop = 0;
+        var topology = WorldTopology.standard();
         for (var pair : columns.peakPairs()) {
+            int x = topology.center(pair.saddle().x()), z = topology.center(pair.saddle().z());
+            // Keep both summits within this image and in the same playable neighborhood.
+            if (Math.abs(topology.center(pair.first().x()) - x) > 320
+                    || Math.abs(topology.center(pair.first().z()) - z) > 320
+                    || Math.abs(topology.center(pair.second().x()) - x) > 320
+                    || Math.abs(topology.center(pair.second().z()) - z) > 320) continue;
             int first = columns.sample(pair.first().x(), pair.first().z()).ground();
             int second = columns.sample(pair.second().x(), pair.second().z()).ground();
-            int saddle = columns.sample(pair.saddle().x(), pair.saddle().z()).ground();
-            int contrast = Math.min(first, second) - saddle;
+            var saddle = columns.sample(pair.saddle().x(), pair.saddle().z());
+            // Faults and lakes can cut across the skeleton; they are not passes.
+            if (saddle.ground() < TectonicMountains.MOUNTAIN_START || saddle.water() >= saddle.ground()) continue;
+            int contrast = Math.min(first, second) - saddle.ground();
             if (contrast > drop) {
                 drop = contrast;
                 best = pair;
@@ -319,7 +328,6 @@ final class TectonicWorldAtlas {
         }
         if (best == null) return;
         blockSample(dir, html, columns, "summit-pair", "双峰与山鞍验收点", best.saddle().x(), best.saddle().z(), 720);
-        var topology = WorldTopology.standard();
         html.append("<p>较低的峰比山鞍高 ").append(drop).append(" 格。</p><ol>");
         for (var p : new TectonicRidgeLines.CrestPoint[]{best.first(), best.saddle(), best.second()}) {
             var c = columns.sample(p.x(), p.z());

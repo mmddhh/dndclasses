@@ -283,8 +283,8 @@ final class TectonicFaultLines {
                 double squared = ex * ex + ez * ez;
                 double distance = Math.sqrt(squared);
                 if (distance >= RIFT_REACH) continue;
-                double weight = ease((RIFT_REACH - distance) / 24) * g.length
-                        * Math.exp((nearest - squared) / 1344);
+                double weight = ease((RIFT_REACH - distance) / 32) * g.length
+                        * Math.exp((nearest - squared) / 4096);
                 if (weight < 1e-10) continue;
                 sum += weight;
                 double lateral = (g.dx * v - g.dz * u) / g.length;
@@ -417,7 +417,7 @@ final class TectonicFaultLines {
             double middle = 0.43 + 0.16 * bedding;
             double bench = ease((flank - middle) / 0.24);
             double upper = ease(flank / 0.46);
-            double profile = 0.62 * ease(flank) + 0.20 * upper + 0.18 * bench;
+            double profile = 0.52 * flank + 0.22 * ease(flank) + 0.16 * upper + 0.10 * bench;
             double depth = tip * profile;
             best = Math.max(best, Math.min(1, depth));
         }

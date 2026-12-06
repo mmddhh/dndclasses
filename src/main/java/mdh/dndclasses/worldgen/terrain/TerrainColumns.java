@@ -120,7 +120,9 @@ public final class TerrainColumns {
             if (!legacy && !bank) {
                 double foothill = mountains.foothill(x, z, original);
                 double adjustment = mountains.slopeAdjustment(x, z, original, snapshot);
-                double crestProtection = slope == null ? 1 : Math.max(0.15, slope.textureWeight());
+                double mountainBlend = Math.min(1, Math.max(0, (original - TectonicMountains.MOUNTAIN_START) / 8));
+                double crestProtection = slope == null ? 1
+                        : 1 - mountainBlend * (1 - Math.max(0.15, slope.textureWeight()));
                 surface += (foothill + adjustment * crestProtection) * sample.buffer();
             }
             double valleyCut = 0;

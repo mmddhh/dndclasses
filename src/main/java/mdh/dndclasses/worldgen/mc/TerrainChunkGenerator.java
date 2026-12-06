@@ -222,7 +222,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         for (int z = minZ; z < minZ + 16; z++) {
             for (int x = minX; x < minX + 16; x++) {
                 TerrainColumns.Column column = sampler.sample(x, z);
-                BlockState surface = groundState(column, x, z);
+                BlockState surface = groundState(sampler, column, x, z);
                 int sediment = sedimentFloor(sampler, column, x, z);
                 int top = Math.min(top(column), chunk.getMaxBuildHeight() - 1);
                 int floorY = bottom - 1;
@@ -308,7 +308,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         return (h >>> 11) * 0x1.0p-53;
     }
 
-    private static BlockState groundState(TerrainColumns.Column column, int x, int z) {
+    private static BlockState groundState(TerrainColumns sampler, TerrainColumns.Column column, int x, int z) {
         if (column.alpineIce()) return PACKED_ICE;
         if (column.boulder() > 0) {
             return column.groundTemperature() > 0 && snowJitter(x * 19, z * 19) > 0 ? MOSSY_STONE : STONE;
@@ -349,7 +349,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
                              LevelHeightAccessor level, RandomState randomState) {
         TerrainColumns sampler = columns;
         TerrainColumns.Column column = sampler.sample(x, z);
-        BlockState surface = groundState(column, x, z);
+        BlockState surface = groundState(sampler, column, x, z);
         int sediment = sedimentFloor(sampler, column, x, z);
         int bottom = Math.max(MIN_Y, level.getMinBuildHeight());
         int top = Math.min(top(column), level.getMaxBuildHeight() - 1);
@@ -366,7 +366,7 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
                                      RandomState randomState) {
         TerrainColumns sampler = columns;
         TerrainColumns.Column column = sampler.sample(x, z);
-        BlockState surface = groundState(column, x, z);
+        BlockState surface = groundState(sampler, column, x, z);
         int sediment = sedimentFloor(sampler, column, x, z);
         int bottom = Math.max(MIN_Y, level.getMinBuildHeight());
         int limit = Math.min(MIN_Y + HEIGHT, level.getMaxBuildHeight());

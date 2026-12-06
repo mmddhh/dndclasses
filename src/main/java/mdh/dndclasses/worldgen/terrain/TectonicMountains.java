@@ -25,7 +25,7 @@ final class TectonicMountains {
             sweep(distance, 1);
             sweep(distance, -1);
         }
-        ridges = new TectonicRidgeLines(distance, side);
+        ridges = new TectonicRidgeLines(distance, side, map);
     }
 
     private void sweep(short[] field, int step) {
@@ -46,6 +46,10 @@ final class TectonicMountains {
     record Slope(double height, double textureWeight) {}
 
     Slope mountainSlope(int x, int z, double original, TectonicSnapshot map) {
+        return mountainSlope(x, z, original, map, false);
+    }
+
+    Slope mountainSlope(int x, int z, double original, TectonicSnapshot map, boolean legacy) {
         double base = Math.min(original, WHITE + TectonicSnapshot.SEA);
         double mask = Math.max(0, original - WHITE - TectonicSnapshot.SEA);
         if (mask == 0) return new Slope(base, 0);
@@ -57,7 +61,7 @@ final class TectonicMountains {
             double contourRun = mask / Math.max(0.015, Math.hypot(gx, gz));
             inward = mix(Math.min(inward + 16, contourRun), inward, fade(mask / 2));
         }
-        var ridge = ridges.profile(x, z);
+        var ridge = ridges.profile(x, z, legacy);
         double awayFromCrest = fade(Math.min(1, Math.max(0, (ridge.distance() - 4) / 22)));
         double relief = ridge.relief() * fade(Math.min(1, inward / (20 + 0.5 * ridge.relief())))
                 * fade(Math.min(1, mask / 1.5));
@@ -150,9 +154,13 @@ final class TectonicMountains {
     record SnowCover(int layers, boolean ice) {}
 
     SnowCover snowCover(int x, int z, double temperature, boolean alpine, TectonicSnapshot map) {
-        // A single seeded Perlin field drives both the snowline and the layer count.
+        return snowCover(x, z, temperature, alpine, map, false);
+    }
+
+    SnowCover snowCover(int x, int z, double temperature, boolean alpine, TectonicSnapshot map, boolean legacy) {
+        // Climate controls the snowline. Each covered block gets its own depth, like loose snowfall.
         double amount = clamp((0.75 - temperature + 2.4 * noise(x + 391, z - 223, 280)) / 6);
-        if (!alpine || amount <= 0) return new SnowCover((int) Math.round(8 * amount), false);
+        if (!alpine || amount <= 0) return new SnowCover(snowLayers(x, z, amount, legacy), false);
         double center = slopeHeight(x, z, map);
         double west = slopeHeight(x - 12, z, map), east = slopeHeight(x + 12, z, map);
         double north = slopeHeight(x, z - 12, map), south = slopeHeight(x, z + 12, map);
@@ -160,11 +168,23 @@ final class TectonicMountains {
         double hollow = (west + east + north + south) / 4 - center;
         double retention = 1 - 0.66 * fade(clamp((steep - 0.45) / 1.15));
         retention *= 1 - fade(clamp((steep - 1.65) / 0.75));
-        int layers = (int) Math.round(8 * amount * retention);
+        int layers = snowLayers(x, z, amount, legacy);
         // A flat cross-section trough can hold ice. A single negative texture value cannot.
         boolean ice = temperature <= -8 && steep < 0.30 && hollow > 1.6
                 && Math.max(Math.min(west, east), Math.min(north, south)) > center + 2;
         return new SnowCover(layers, ice);
+    }
+
+    private int snowLayers(int x, int z, double coverage, boolean legacy) {
+        if (legacy) return (int) Math.round(8 * coverage);
+        if (coverage <= 0) return 0;
+        return 1 + (int) Long.remainderUnsigned(snowHash(x, z, 0x218baL), 8);
+    }
+
+    private long snowHash(int x, int z, long salt) {
+        long h = seed ^ salt ^ x * 0x9e3779b97f4a7c15L ^ z * 0xbf58476d1ce4e5b9L;
+        h = (h ^ (h >>> 30)) * 0xbf58476d1ce4e5b9L;
+        return h ^ (h >>> 27);
     }
 
     private static double clamp(double value) { return Math.max(0, Math.min(1, value)); }

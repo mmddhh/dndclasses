@@ -323,6 +323,11 @@ final class TectonicFaultLines {
                 start = block * 640 + 105 * joint(best.salt + block * 101 + 7);
             }
             double end = (block + 1) * 640 + 105 * joint(best.salt + (block + 1) * 101 + 7);
+            if (along >= end) {
+                start = end;
+                block++;
+                end = (block + 1) * 640 + 105 * joint(best.salt + (block + 1) * 101 + 7);
+            }
             double progress = unit((along - start) / (end - start));
             double transfer = ease(Math.min(progress, 1 - progress) / 0.27);
             double scale = 0.68 + 0.32 * joint(best.salt + block * 151 + 17);

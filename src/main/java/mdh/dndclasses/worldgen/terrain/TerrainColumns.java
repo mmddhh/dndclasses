@@ -107,7 +107,7 @@ public final class TerrainColumns {
             double original = snapshot.continuousGround(x, z);
             TectonicMountains.Slope slope = null;
             if (original > TectonicMountains.MOUNTAIN_START) {
-                slope = mountains.mountainSlope(x, z, original, snapshot);
+                slope = mountains.mountainSlope(x, z, original, snapshot, legacy);
                 double mountain = legacy ? slope.height() : mountains.rangeHeight(slope.height(), original);
                 surface += (mountain - original) * sample.buffer();
                 alpine = true;
@@ -198,7 +198,7 @@ public final class TerrainColumns {
         int snow = 0;
         boolean ice = false;
         if (detail && temperature < 1.8 && water < ground && !bank && !fault && boulder == 0) {
-            var snowCover = mountains.snowCover(x, z, temperature, alpine, snapshot);
+            var snowCover = mountains.snowCover(x, z, temperature, alpine, snapshot, legacy);
             snow = snowCover.layers();
             ice = alpine && ground >= 195 && snowCover.ice();
             if (ice) snow = 0;

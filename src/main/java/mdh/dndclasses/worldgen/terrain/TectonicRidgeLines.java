@@ -14,12 +14,15 @@ final class TectonicRidgeLines {
     private final Map<Integer, List<Segment>> buckets = new HashMap<>();
     private final int side;
     private final WorldTopology topology;
+    private final TectonicSnapshot map;
 
     record Profile(double relief, double distance) {}
     private record Point(double x, double z, double height) {}
-    private record Segment(double x, double z, double dx, double dz, double a, double b, double inverseLengthSquared) {}
+    private record Segment(double x, double z, double dx, double dz, double a, double b,
+                           double inverseLengthSquared, double peakA, double peakB, double skew) {}
 
-    TectonicRidgeLines(short[] distance, int side) {
+    TectonicRidgeLines(short[] distance, int side, TectonicSnapshot map) {
+        this.map = map;
         this.side = side;
         topology = new WorldTopology(side * 32, 32);
         boolean[] line = new boolean[distance.length];
@@ -86,7 +89,8 @@ final class TectonicRidgeLines {
                         prev = here;
                         here = onward;
                     }
-                    trace(path, distance, loops && here == start);
+                    trace(path, distance, loops && here == start,
+                            adjacent.size() == 1, graph.get(here).size() == 1);
                 }
             }
         }
@@ -96,7 +100,7 @@ final class TectonicRidgeLines {
         return ((long) Math.min(a, b) << 32) | Math.max(a, b);
     }
 
-    private void trace(List<Integer> path, short[] distance, boolean closed) {
+    private void trace(List<Integer> path, short[] distance, boolean closed, boolean firstTip, boolean lastTip) {
         int last = path.size() - 1;
         var raw = new Point[last + 1];
         for (int i = 0; i <= last; i++) {
@@ -124,6 +128,20 @@ final class TectonicRidgeLines {
             controls[last] = new Point(controls[0].x + raw[last].x - raw[0].x,
                     controls[0].z + raw[last].z - raw[0].z, controls[0].height);
         }
+        // Use the tectonic uplift along the skeleton to distinguish summits from passes.
+        // Keep shared junctions consistent and bring free ends down into the shoulder.
+        double[] peaks = new double[controls.length];
+        for (int i = 0; i <= last; i++) {
+            Point p = controls[i];
+            double uplift = map.continuousGround((int) Math.round(p.x), (int) Math.round(p.z));
+            double focus = Math.max(0, Math.min(1, (uplift - 164) / 80));
+            double rise = 0.60 + 0.51 * focus;
+            double taper = 1;
+            if (firstTip) taper *= ease(Math.min(1, i / 3.0));
+            if (lastTip) taper *= ease(Math.min(1, (last - i) / 3.0));
+            peaks[i] = Math.min(TectonicMountains.MAX_RELIEF, p.height * rise * (0.18 + 0.82 * taper));
+        }
+        if (closed) peaks[last] = peaks[0];
         for (int i = 0; i < last; i++) {
             Point a = controls[i], b = controls[i + 1];
             Point before = pathPoint(controls, i - 1, closed), after = pathPoint(controls, i + 2, closed);
@@ -140,7 +158,14 @@ final class TectonicRidgeLines {
                 double dx = point.x - previous.x, dz = point.z - previous.z;
                 double lengthSquared = dx * dx + dz * dz;
                 if (lengthSquared > 1e-6) {
-                    add(new Segment(previous.x, previous.z, dx, dz, previous.height, point.height, 1 / lengthSquared));
+                    double nx = -dz / Math.sqrt(lengthSquared), nz = dx / Math.sqrt(lengthSquared);
+                    double mx = (previous.x + point.x) * 0.5, mz = (previous.z + point.z) * 0.5;
+                    double left = map.continuousGround((int) Math.round(mx + 88 * nx), (int) Math.round(mz + 88 * nz));
+                    double right = map.continuousGround((int) Math.round(mx - 88 * nx), (int) Math.round(mz - 88 * nz));
+                    double skew = Math.max(-0.38, Math.min(0.38, (left - right) / 95));
+                    double lastT = (double) (j - 1) / pieces;
+                    add(new Segment(previous.x, previous.z, dx, dz, previous.height, point.height, 1 / lengthSquared,
+                            mix(peaks[i], peaks[i + 1], ease(lastT)), mix(peaks[i], peaks[i + 1], ease(t)), skew));
                 }
                 previous = point;
             }
@@ -160,6 +185,9 @@ final class TectonicRidgeLines {
         return a + t * (da + t * (3 * (b - a) - 2 * da - db + t * (2 * (a - b) + da + db)));
     }
 
+    private static double mix(double a, double b, double t) { return a + (b - a) * t; }
+    private static double ease(double t) { return t * t * (3 - 2 * t); }
+
     private static double height(short radius) {
         return TectonicMountains.MAX_RELIEF * Math.tanh(
                 TectonicMountains.FACE * Math.max(0, radius * 3.2 - 16) / TectonicMountains.MAX_RELIEF);
@@ -176,6 +204,10 @@ final class TectonicRidgeLines {
     }
 
     Profile profile(int x, int z) {
+        return profile(x, z, false);
+    }
+
+    Profile profile(int x, int z, boolean legacy) {
         var segments = buckets.get((z / 32) * side + x / 32);
         if (segments == null) return new Profile(0, REACH);
         double relief = 0, closest = REACH;
@@ -187,8 +219,12 @@ final class TectonicRidgeLines {
             if (squared >= REACH * REACH) continue;
             double run = Math.sqrt(squared);
             closest = Math.min(closest, run);
-            double peak = s.a + t * (s.b - s.a);
+            double peak = legacy ? mix(s.a, s.b, t) : mix(s.peakA, s.peakB, t);
             double width = 20 + peak / TectonicMountains.FACE;
+            if (!legacy) {
+                double signed = (s.dx * v - s.dz * u) * Math.sqrt(s.inverseLengthSquared);
+                width *= 1 + s.skew * Math.max(-1, Math.min(1, signed / 20));
+            }
             double across = run / width;
             if (across < 1) {
                 // Pointed crest, with the same face easing continuously into the foot.

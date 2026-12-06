@@ -75,8 +75,8 @@ final class DragonTerrain {
                 long id = ((long) cz << 32) | (cx & 0xffffffffL);
                 double jitterX = (unit(id, 0x706c61746578L) - 0.5) * 0.78 * PLATE_SIZE;
                 double jitterZ = (unit(id, 0x706c6174657aL) - 0.5) * 0.78 * PLATE_SIZE;
-                double centerX = topology.wrap(cx * PLATE_SIZE + PLATE_SIZE * 0.5 + jitterX);
-                double centerZ = topology.wrap(cz * PLATE_SIZE + PLATE_SIZE * 0.5 + jitterZ);
+                double centerX = topology.wrap((int) Math.round(cx * PLATE_SIZE + PLATE_SIZE * 0.5 + jitterX));
+                double centerZ = topology.wrap((int) Math.round(cz * PLATE_SIZE + PLATE_SIZE * 0.5 + jitterZ));
                 double dxWorld = topology.delta(wx, (int) centerX);
                 double dzWorld = topology.delta(wz, (int) centerZ);
                 double squared = dxWorld * dxWorld + dzWorld * dzWorld;

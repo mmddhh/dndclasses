@@ -327,7 +327,7 @@ final class TectonicWorldAtlas {
             }
         }
         if (best == null) return;
-        blockSample(dir, html, columns, "summit-pair", "双峰与山鞍验收点", best.saddle().x(), best.saddle().z(), 720);
+            blockSample(dir, html, columns, "summit-pair", "双峰与山鞍验收点", best.saddle().x(), best.saddle().z(), 480);
         html.append("<p>较低的峰比山鞍高 ").append(drop).append(" 格。</p><ol>");
         for (var p : new TectonicRidgeLines.CrestPoint[]{best.first(), best.saddle(), best.second()}) {
             var c = columns.sample(p.x(), p.z());

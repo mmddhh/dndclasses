@@ -113,6 +113,11 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
         return biomeSource instanceof TerrainBiomeSource terrainBiomes && terrainBiomes.usesSnapshot();
     }
 
+    public boolean usesDragonTerrain() {
+        return biomeSource instanceof TerrainBiomeSource terrainBiomes
+                && terrainBiomes.style() == mdh.dndclasses.worldgen.terrain.TerrainStyle.DRAGON;
+    }
+
     public void bindWorld(long seed, java.nio.file.Path saveRoot) {
         if (biomeSource instanceof TerrainBiomeSource terrainBiomes) {
             columns = terrainBiomes.bindWorld(seed, saveRoot);

@@ -151,7 +151,7 @@ final class TectonicRidgeLines {
             peaks[i] = Math.min(TectonicMountains.MAX_RELIEF, p.height * rise * (0.18 + 0.82 * taper));
         }
         if (closed) peaks[last] = peaks[0];
-        shapeSummits(path, controls, peaks);
+        var summits = shapeSummits(path, controls, peaks);
         for (int i = 0; i < last; i++) {
             Point a = controls[i], b = controls[i + 1];
             Point before = pathPoint(controls, i - 1, closed), after = pathPoint(controls, i + 2, closed);
@@ -180,18 +180,19 @@ final class TectonicRidgeLines {
                 previous = point;
             }
         }
+        addSpurs(controls, peaks, summits);
     }
 
-    private void shapeSummits(List<Integer> path, Point[] controls, double[] peaks) {
+    private List<Summit> shapeSummits(List<Integer> path, Point[] controls, double[] peaks) {
         int last = controls.length - 1;
-        if (last < 8) return;
+        if (last < 8) return List.of();
         double[] along = new double[controls.length];
         for (int i = 1; i <= last; i++) {
             along[i] = along[i - 1] + Math.hypot(controls[i].x - controls[i - 1].x,
                     controls[i].z - controls[i - 1].z);
         }
         double length = along[last];
-        if (length < 270) return;
+        if (length < 270) return List.of();
         var summits = new ArrayList<Summit>(3);
         int limit = Math.min(3, 1 + (int) ((length - 270) / PEAK_SPACING));
         for (int n = 0; n < limit; n++) {
@@ -218,7 +219,7 @@ final class TectonicRidgeLines {
             summits.add(new Summit(best, 65 + 45 * variation(cell, 0x75bdL),
                     65 + 45 * variation(cell, 0x0cd1L), 25 + 20 * variation(cell, 0xef37L)));
         }
-        if (summits.isEmpty()) return;
+        if (summits.isEmpty()) return List.of();
 
         // Build height along the ridge itself. Shortened shoulders between summits
         // leave room for passes, and the ends still match adjoining paths.
@@ -243,6 +244,51 @@ final class TectonicRidgeLines {
             }
             peakPairs.add(new PeakPair(crestPoint(controls[first]), crestPoint(controls[saddle]),
                     crestPoint(controls[second])));
+        }
+        return summits;
+    }
+
+    private void addSpurs(Point[] controls, double[] peaks, List<Summit> summits) {
+        for (var summit : summits) {
+            int i = summit.index;
+            Point center = controls[i], before = controls[i - 1], after = controls[i + 1];
+            double tx = after.x - before.x, tz = after.z - before.z;
+            double length = Math.max(1, Math.hypot(tx, tz));
+            tx /= length;
+            tz /= length;
+            double nx = -tz, nz = tx;
+            double branchLength = 190 + 105 * variation((int) Math.round(center.x + center.z), 0x9a61L);
+            double drift = (variation(i + (int) center.x, 0x4f21L) - 0.5) * 150;
+            for (int side : new int[]{-1, 1}) {
+                double endX = center.x + side * nx * branchLength + tx * drift;
+                double endZ = center.z + side * nz * branchLength + tz * drift;
+                double controlX = center.x + side * nx * branchLength * 0.53 + tx * drift * 0.35;
+                double controlZ = center.z + side * nz * branchLength * 0.53 + tz * drift * 0.35;
+                Point previous = center;
+                double previousHeight = peaks[i] * 0.54;
+                int pieces = 5;
+                for (int part = 1; part <= pieces; part++) {
+                    double t = (double) part / pieces, inverse = 1 - t;
+                    Point next = new Point(inverse * inverse * center.x + 2 * inverse * t * controlX + t * t * endX,
+                            inverse * inverse * center.z + 2 * inverse * t * controlZ + t * t * endZ, 0);
+                    double dx = next.x - previous.x, dz = next.z - previous.z;
+                    double squared = dx * dx + dz * dz;
+                    double nextHeight = peaks[i] * 0.54 * Math.pow(1 - t, 0.82);
+                    if (squared > 1e-6) {
+                        double mx = (previous.x + next.x) * 0.5, mz = (previous.z + next.z) * 0.5;
+                        double nxSide = -dz / Math.sqrt(squared), nzSide = dx / Math.sqrt(squared);
+                        double left = map.continuousGround((int) Math.round(mx + 88 * nxSide),
+                                (int) Math.round(mz + 88 * nzSide));
+                        double right = map.continuousGround((int) Math.round(mx - 88 * nxSide),
+                                (int) Math.round(mz - 88 * nzSide));
+                        double skew = Math.max(-0.38, Math.min(0.38, (left - right) / 95));
+                        add(new Segment(previous.x, previous.z, dx, dz, previousHeight, nextHeight, 1 / squared,
+                                previousHeight, nextHeight, skew));
+                    }
+                    previous = next;
+                    previousHeight = nextHeight;
+                }
+            }
         }
     }
 

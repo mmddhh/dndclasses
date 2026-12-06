@@ -25,6 +25,7 @@ public final class TerrainDensity {
     private final int side;
     private final TerrainModel continent;
     private final TerrainLandform landform;
+    private final DragonTerrain dragonTerrain;
     private final ThreadLocal<ColumnCache> columnCache = ThreadLocal.withInitial(ColumnCache::new);
 
     private static final class ColumnCache {
@@ -35,11 +36,16 @@ public final class TerrainDensity {
     }
 
     public TerrainDensity(WorldTopology topology, long seed) {
+        this(topology, seed, TerrainStyle.INITIAL);
+    }
+
+    public TerrainDensity(WorldTopology topology, long seed, TerrainStyle style) {
         this.topology = topology;
         this.seed = seed;
         this.side = topology.sideBlocks();
         this.continent = new TerrainModel(topology, seed);
         this.landform = new TerrainLandform(continent);
+        this.dragonTerrain = style == TerrainStyle.DRAGON ? new DragonTerrain(topology, seed) : null;
     }
 
     /** Positive is solid, negative is air or water. */
@@ -52,8 +58,14 @@ public final class TerrainDensity {
         if (column.x != x || column.z != z) {
             column.x = x;
             column.z = z;
-            column.targetHeight = landform.targetHeight(x, z);
+            column.targetHeight = dragonTerrain == null
+                    ? landform.targetHeight(x, z) : dragonTerrain.height(x, z);
             column.roughness = landform.roughness(x, z);
+        }
+        if (dragonTerrain != null) {
+            double broad = gradient3(wx, y, wz, 640, 0x647261676f6eL) * 0.11D;
+            double detail = gradient3(wx + 1_219, y * 1.3D, wz - 2_731, 144, 0x64657461696cL) * 0.035D;
+            return (column.targetHeight - y) / 10.0D + broad + detail;
         }
         double landDetail = smoothstep(SEA_LEVEL - 24.0D, SEA_LEVEL + 8.0D, column.targetHeight);
         double formRoughness = column.roughness;

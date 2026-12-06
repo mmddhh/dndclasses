@@ -30,6 +30,7 @@ public final class TerrainColumns {
     private final TerrainDensity density;
     private final TerrainBiomeResolver resolver;
     private final TectonicSnapshot snapshot;
+    private final TerrainStyle style;
     private final TectonicDetails details;
     private final TectonicMountains mountains;
     enum Geomorphology { LEGACY, STRUCTURE, FULL }
@@ -38,20 +39,31 @@ public final class TerrainColumns {
     private final ThreadLocal<Cache> cache = ThreadLocal.withInitial(Cache::new);
 
     public TerrainColumns(long seed) {
-        this(seed, null);
+        this(seed, null, Geomorphology.FULL, null, TerrainStyle.INITIAL);
+    }
+
+    public TerrainColumns(long seed, TerrainStyle style) {
+        this(seed, null, Geomorphology.FULL, null, style);
     }
 
     TerrainColumns(long seed, TectonicSnapshot snapshot) {
-        this(seed, snapshot, Geomorphology.FULL, snapshot == null ? null : new TectonicValleys(snapshot));
+        this(seed, snapshot, Geomorphology.FULL,
+                snapshot == null ? null : new TectonicValleys(snapshot), TerrainStyle.INITIAL);
     }
 
     TerrainColumns(long seed, TectonicSnapshot snapshot, Geomorphology geomorphology, TectonicValleys valleys) {
+        this(seed, snapshot, geomorphology, valleys, TerrainStyle.INITIAL);
+    }
+
+    TerrainColumns(long seed, TectonicSnapshot snapshot, Geomorphology geomorphology, TectonicValleys valleys,
+                   TerrainStyle style) {
         this.seed = seed;
         this.snapshot = snapshot;
+        this.style = style;
         this.geomorphology = geomorphology;
         this.valleys = valleys;
         model = new TerrainModel(TOPOLOGY, seed);
-        density = new TerrainDensity(TOPOLOGY, seed);
+        density = new TerrainDensity(TOPOLOGY, seed, style);
         resolver = new TerrainBiomeResolver(model, density);
         details = snapshot == null ? null : new TectonicDetails(snapshot, model, seed);
         mountains = snapshot == null ? null : new TectonicMountains(snapshot, seed);
@@ -60,6 +72,8 @@ public final class TerrainColumns {
     public long seed() {
         return seed;
     }
+
+    public TerrainStyle style() { return style; }
 
     TectonicValleys valleys() { return valleys; }
 

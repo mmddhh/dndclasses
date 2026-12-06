@@ -23,7 +23,8 @@ public final class TerrainBiomeSource extends BiomeSource {
     public static final Codec<TerrainBiomeSource> CODEC = RecordCodecBuilder.create(instance ->
             instance.group(
                     Codec.LONG.optionalFieldOf("seed", 12_345L).forGetter(source -> source.columns.seed()),
-                    Codec.STRING.optionalFieldOf("tectonic_snapshot").forGetter(source -> source.snapshot)
+                    Codec.STRING.optionalFieldOf("tectonic_snapshot").forGetter(source -> source.snapshot),
+                    Codec.STRING.optionalFieldOf("terrain_mode", "initial").forGetter(source -> source.style.id())
             ).apply(instance, TerrainBiomeSource::new));
 
     private static volatile Map<TerrainModel.Biome, Holder<Biome>> holders = Map.of();
@@ -32,18 +33,22 @@ public final class TerrainBiomeSource extends BiomeSource {
 
     private volatile TerrainColumns columns;
     private final Optional<String> snapshot;
+    private final TerrainStyle style;
 
     public TerrainBiomeSource(long seed) {
-        this(seed, Optional.empty());
+        this(seed, Optional.empty(), "initial");
     }
 
-    private TerrainBiomeSource(long seed, Optional<String> snapshot) {
+    private TerrainBiomeSource(long seed, Optional<String> snapshot, String style) {
+        this.style = TerrainStyle.parse(style);
         this.snapshot = snapshot;
         columns = snapshot.isPresent() && !usesWorldSeed()
-                ? new TerrainColumns(7, TectonicSnapshot.load(snapshot.get())) : new TerrainColumns(seed);
+                ? new TerrainColumns(7, TectonicSnapshot.load(snapshot.get()))
+                : new TerrainColumns(seed, this.style);
     }
 
     public boolean usesSnapshot() { return snapshot.isPresent(); }
+    public TerrainStyle style() { return style; }
 
     public boolean usesWorldSeed() { return snapshot.filter(TectonicSnapshot.GENERATED::equals).isPresent(); }
 
@@ -52,13 +57,16 @@ public final class TerrainBiomeSource extends BiomeSource {
             TectonicSnapshot map = TectonicSnapshot.loadOrGenerate(saveRoot, seed);
             columns = new TerrainColumns(seed, map);
             TectonicWorldAtlas.schedule(saveRoot, seed, map);
+        } else if (style == TerrainStyle.DRAGON) {
+            columns = columnsForSeed(seed);
+            DragonTerrainAtlas.schedule(saveRoot, seed);
         }
         return columnsForSeed(seed);
     }
 
     public TerrainColumns columnsForSeed(long seed) {
         if (snapshot.isEmpty() && seed != columns.seed()) {
-            columns = new TerrainColumns(seed);
+            columns = new TerrainColumns(seed, style);
         }
         return columns;
     }

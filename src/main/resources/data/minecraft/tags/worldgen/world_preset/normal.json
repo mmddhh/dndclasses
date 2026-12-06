@@ -1,4 +1,4 @@
 {
   "replace": false,
-  "values": ["dndclasses:tectonic_random", "dndclasses:tectonic_seed7"]
+  "values": ["dndclasses:initial_terrain", "dndclasses:dragon_terrain"]
 }

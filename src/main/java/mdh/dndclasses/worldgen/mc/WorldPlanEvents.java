@@ -42,9 +42,9 @@ public final class WorldPlanEvents {
         if (!(event.getLevel() instanceof ServerLevel level)) {
             return;
         }
-        boolean snapshot = level.getChunkSource().getGenerator() instanceof TerrainChunkGenerator terrain
-                && terrain.usesSnapshot();
-        if (!snapshot && !level.dimension().location().equals(
+        boolean terrainWorld = level.getChunkSource().getGenerator() instanceof TerrainChunkGenerator terrain
+                && (terrain.usesSnapshot() || terrain.usesDragonTerrain());
+        if (!terrainWorld && !level.dimension().location().equals(
                 new ResourceLocation(Dndclasses.MODID, "dnd_overworld"))) {
             return;
         }

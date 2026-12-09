@@ -25,6 +25,31 @@ public final class RegionalHydrology {
     public record Hit(int widthBlocks, double distance, int waterLevel, boolean lake) {
     }
 
+    record PreviewPoint(int x, int z) {}
+
+    /** Visit channel centers and lake cells in the same region cache that hit() uses. */
+    static void previewPoints(int x, int z, long seed, TerrainStyle style,
+                              java.util.function.Consumer<PreviewPoint> consumer) {
+        int rx = TOPOLOGY.wrap(x) / REGION_BLOCKS, rz = TOPOLOGY.wrap(z) / REGION_BLOCKS;
+        Region source = region(new RegionKey(seed, style, rx, rz));
+        var segments = new java.util.HashSet<Segment>();
+        for (var bucket : source.buckets().values()) {
+            for (var segment : bucket) {
+                if (!segments.add(segment)) continue;
+                consumer.accept(new PreviewPoint((int) Math.round((segment.x1() + segment.x2()) / 2),
+                        (int) Math.round((segment.z1() + segment.z2()) / 2)));
+            }
+        }
+        for (long cell : source.lakes().keySet()) {
+            consumer.accept(new PreviewPoint((int) (cell >> 32) * CELL_BLOCKS + CELL_BLOCKS / 2,
+                    (int) cell * CELL_BLOCKS + CELL_BLOCKS / 2));
+        }
+    }
+
+    static long previewRegion(int x, int z) {
+        return key(TOPOLOGY.wrap(x) / REGION_BLOCKS, TOPOLOGY.wrap(z) / REGION_BLOCKS);
+    }
+
     private record Segment(double x1, double z1, double x2, double z2, int width,
                            double startLevel, double endLevel) {
     }

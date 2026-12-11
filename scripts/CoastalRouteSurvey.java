@@ -1,0 +1,104 @@
+package mdh.dndclasses.worldgen.terrain;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+/** Dev survey of walkable winter crossings to a sea coast, using the save's actual snapshot. */
+public final class CoastalRouteSurvey {
+    private static final int STEP = 32;
+    private static final WorldTopology WORLD = WorldTopology.standard();
+
+    public static void main(String[] args) throws Exception {
+        long seed = Long.parseLong(args[0]);
+        var snapshotFile = Path.of(args[1]);
+        TectonicSnapshot snapshot;
+        try (var in = Files.newInputStream(snapshotFile)) {
+            snapshot = TectonicSnapshot.read(in);
+        }
+        var survey = new CoastalRouteSurvey(snapshot, new TerrainColumns(seed, snapshot));
+        for (int i = 2; i + 1 < args.length; i += 2) {
+            survey.search(Integer.parseInt(args[i]), Integer.parseInt(args[i + 1]));
+        }
+    }
+
+    private final TectonicSnapshot snapshot;
+    private final TerrainColumns terrain;
+
+    private CoastalRouteSurvey(TectonicSnapshot snapshot, TerrainColumns terrain) {
+        this.snapshot = snapshot;
+        this.terrain = terrain;
+    }
+
+    private void search(int centerX, int centerZ) {
+        var choices = new ArrayList<Route>();
+        for (int z = centerZ - 768; z <= centerZ + 768; z += STEP) {
+            for (int x = centerX - 768; x <= centerX + 768; x += STEP) {
+                var shore = point(x, z);
+                if (!shore.dry() || shore.y() > TerrainColumns.SEA_LEVEL + 14) continue;
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dz == 0 || !snapshot.sample(x + dx * 64, z + dz * 64).ocean()) continue;
+                        var route = route(shore, -dx, -dz);
+                        if (route != null) choices.add(route);
+                    }
+                }
+            }
+        }
+        choices.sort(Comparator.comparingDouble(Route::score).reversed());
+        List<Route> accepted = new ArrayList<>();
+        System.out.printf("Search %d %d: %d crossings%n", centerX, centerZ, choices.size());
+        for (var route : choices) {
+            if (accepted.stream().anyMatch(other -> other.port().distance(route.port()) < 192)) continue;
+            accepted.add(route);
+            System.out.printf("  score %.1f: port %s pass %s forest %s trailhead %s [shore→inland %d,%d]%n",
+                    route.score(), route.port(), route.pass(), route.forest(), route.start(), route.dx(), route.dz());
+            if (accepted.size() == 3) break;
+        }
+    }
+
+    private Route route(Point port, int dx, int dz) {
+        var line = new ArrayList<Point>();
+        line.add(port);
+        int crest = 0;
+        double gradePenalty = 0;
+        for (int i = 1; i <= 40; i++) {
+            var p = point(port.x() + i * dx * STEP, port.z() + i * dz * STEP);
+            if (!p.dry()) break;
+            gradePenalty += Math.max(0, Math.abs(p.y() - line.get(i - 1).y()) - 16);
+            line.add(p);
+            if (p.y() > line.get(crest).y()) crest = i;
+        }
+        if (crest < 4 || crest + 8 >= line.size()) return null;
+        Point pass = line.get(crest), start = line.get(line.size() - 1), forest = null;
+        double bestForest = Double.NEGATIVE_INFINITY;
+        for (int i = crest + 3; i < line.size() - 2; i++) {
+            Point p = line.get(i);
+            if (p.snow() == 0 && !p.biome().contains("TAIGA") && !p.biome().contains("GROVE")) continue;
+            double quality = (p.biome().contains("GROVE") || p.biome().contains("TAIGA") ? 40 : 0)
+                    + (p.snow() > 0 ? 20 : 0) - Math.abs(35 - (pass.y() - p.y()));
+            if (quality > bestForest) { forest = p; bestForest = quality; }
+        }
+        if (forest == null || pass.y() - port.y() < 54 || pass.y() - start.y() < 30) return null;
+        double score = pass.y() - port.y() + 0.6 * (pass.y() - start.y()) + bestForest
+                - gradePenalty * 0.7 - Math.abs(crest - 14) * 2;
+        return new Route(port, pass, forest, start, dx, dz, score);
+    }
+
+    private Point point(int x, int z) {
+        var c = terrain.sample(x, z);
+        return new Point(x, z, c.ground(), c.water() <= c.ground(), c.snowLayers(), c.biome().name());
+    }
+
+    private record Route(Point port, Point pass, Point forest, Point start, int dx, int dz, double score) {}
+
+    private record Point(int x, int z, int y, boolean dry, int snow, String biome) {
+        double distance(Point other) { return Math.hypot(x - other.x, z - other.z); }
+
+        @Override public String toString() {
+            return "(%d %d %d %s snow=%d)".formatted(WORLD.center(x), y + 1, WORLD.center(z), biome, snow);
+        }
+    }
+}

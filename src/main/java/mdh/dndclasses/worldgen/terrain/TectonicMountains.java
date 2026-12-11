@@ -203,7 +203,7 @@ final class TectonicMountains {
     }
 
     // Gradient Perlin on a Cartesian lattice; the world period is an integer number of cells.
-    private double noise(double x, double z, int spacing) {
+    double noise(double x, double z, int spacing) {
         int period = WorldTopology.DEFAULT_SIDE / spacing;
         double sx = x / spacing, sz = z / spacing;
         int ix = (int) Math.floor(sx), iz = (int) Math.floor(sz);

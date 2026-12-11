@@ -3,9 +3,11 @@ package mdh.dndclasses.command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import mdh.dndclasses.Dndclasses;
 import mdh.dndclasses.worldgen.mc.TerrainChunkGenerator;
+import mdh.dndclasses.worldgen.terrain.CoastalLandscape;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +15,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -28,7 +31,7 @@ import java.util.Deque;
 /** An opt-in, fixed-seed Dev scene. The regular generator never places this route. */
 @Mod.EventBusSubscriber(modid = Dndclasses.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class CoastalWalk {
-    private static final long SEED = 4978040436583928044L;
+    private static final long SEED = CoastalLandscape.SEED;
     private static final int X = 14320;
     private static final Site[] SITES = {
             new Site(X, 27764, 0, -13, "林谷入口"),
@@ -37,11 +40,28 @@ public final class CoastalWalk {
             new Site(X, 26996, 180, 12, "望海山肩"),
             new Site(X, 26484, 180, 4, "松雪港")
     };
+    private static final Site[] RESHAPED = {
+            facing(CoastalLandscape.START_Z, 14343, 27517, -17, "林谷入口"),
+            facing(CoastalLandscape.SIGNAL_Z, 14297, 27106, -9, "雪林信标"),
+            facing(CoastalLandscape.PASS_Z, 14336, 27212, 12, "回望山口"),
+            facing(CoastalLandscape.LOOKOUT_Z, 14318, 26434, 12, "望海山肩"),
+            facing(CoastalLandscape.PORT_Z, 14313, 26454, 3, "松雪港")
+    };
     private static final String JOURNAL = "dndclasses_coastal_signal_log";
     private static final String DELIVERED = "dndclasses_coastal_signal_delivered";
     private static final Deque<Runnable> pending = new ArrayDeque<>();
 
     private CoastalWalk() {}
+
+    private static Site facing(int z, int targetX, int targetZ, float pitch, String name) {
+        int x = CoastalLandscape.trailX(z);
+        return new Site(x, z, (float) Math.toDegrees(Math.atan2(x - targetX, targetZ - z)), pitch, name);
+    }
+
+    private static Site[] sites(ServerLevel level) {
+        return level.getChunkSource().getGenerator() instanceof TerrainChunkGenerator generator
+                && generator.usesCoastalWalk() ? RESHAPED : SITES;
+    }
 
     @SubscribeEvent
     public static void register(RegisterCommandsEvent event) {
@@ -58,22 +78,24 @@ public final class CoastalWalk {
         if (level.dimension().equals(Level.OVERWORLD) && level.getSeed() == SEED
                 && level.getChunkSource().getGenerator() instanceof TerrainChunkGenerator generator
                 && generator.usesSnapshot() && !generator.usesDragonTerrain()) return true;
-        source.sendFailure(Component.literal("请使用种子 " + SEED + " 的「初版地形」主世界。"));
+        source.sendFailure(Component.literal("请使用种子 " + SEED + " 的「初版地形」或「松雪港样板」主世界。"));
         return false;
     }
 
     private static int install(CommandSourceStack source) {
         if (!valid(source)) return 0;
         ServerLevel level = source.getLevel();
-        BlockPos start = SITES[0].ground(level);
+        Site[] route = sites(level);
+        boolean reshaped = route == RESHAPED;
+        BlockPos start = route[0].ground(level);
         // The marker also prevents a second installation from applying changes to the scene again.
         BlockPos marker = start.below(2);
         if (!pending.isEmpty() || level.getBlockState(marker).is(Blocks.LODESTONE)) {
             source.sendFailure(Component.literal("样板已安装。用 /coastalwalk view 1 从林谷入口开始。"));
             return 0;
         }
-        for (Site site : SITES) pending.add(() -> post(level, site.ground(level).east(3)));
-        pending.add(() -> snowGrove(level));
+        for (Site site : route) pending.add(() -> post(level, ground(level, site.x() + 3, site.z())));
+        if (!reshaped) pending.add(() -> snowGrove(level));
         pending.add(() -> cabin(level, SITES[4].ground(level).west(7)));
         pending.add(() -> dock(level));
         pending.add(() -> {
@@ -83,16 +105,18 @@ public final class CoastalWalk {
                 set(level, a.getY() < b.getY() ? a : b, Blocks.COBBLESTONE.defaultBlockState());
             }
         });
-        for (int z = SITES[4].z(); z <= SITES[0].z(); z += 12) {
+        for (int z = route[4].z(); z <= route[0].z(); z += 12) {
             // Cairns are deliberately sparse: they guide the player through the saddle without
             // replacing the hillside with a road cut. The centers alternate in a shallow curve.
             int bend = Math.floorMod(z, 96);
-            int x = X + (48 - Math.abs(48 - bend)) / 8 - 3;
+            int x = reshaped ? CoastalLandscape.trailX(z) + 2 : X + (48 - Math.abs(48 - bend)) / 8 - 3;
             int trailZ = z;
             pending.add(() -> {
                 BlockPos base = ground(level, x, trailZ);
-                if (level.getBlockState(base.below()).getFluidState().isEmpty() && level.isEmptyBlock(base))
+                if (level.getBlockState(base.below()).getFluidState().isEmpty()
+                        && (level.isEmptyBlock(base) || level.getBlockState(base).canBeReplaced())) {
                     set(level, base, Blocks.COBBLESTONE_WALL.defaultBlockState());
+                }
             });
         }
         pending.add(() -> {
@@ -116,10 +140,14 @@ public final class CoastalWalk {
 
     private static int view(CommandSourceStack source, int stop) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!valid(source)) return 0;
-        Site site = SITES[stop];
+        Site site = sites(source.getLevel())[stop];
         var player = source.getPlayerOrException();
-        BlockPos p = site.ground(source.getLevel());
-        player.teleportTo(source.getLevel(), p.getX() + 0.5, p.getY(), p.getZ() + 0.5, site.yaw(), site.pitch());
+        var level = source.getLevel();
+        BlockPos p = site.ground(level);
+        while ((!level.getBlockState(p).getCollisionShape(level, p).isEmpty()
+                || !level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty())
+                && p.getY() < level.getMaxBuildHeight() - 2) p = p.above();
+        player.teleportTo(level, p.getX() + 0.5, p.getY(), p.getZ() + 0.5, site.yaw(), site.pitch());
         player.sendSystemMessage(Component.literal(site.name() + (stop == 0 ? "：山上的信标好几夜没亮了。" : "")));
         return 1;
     }
@@ -128,11 +156,12 @@ public final class CoastalWalk {
         if (!valid(source)) return 0;
         var player = source.getPlayerOrException();
         var level = source.getLevel();
-        if (!level.getBlockState(SITES[0].ground(level).below(2)).is(Blocks.LODESTONE)) {
+        var route = sites(level);
+        if (!level.getBlockState(route[0].ground(level).below(2)).is(Blocks.LODESTONE)) {
             source.sendFailure(Component.literal("请先用 /coastalwalk install 安装样板，并等待完成提示。"));
             return 0;
         }
-        if (near(player, SITES[1])) {
+        if (near(player, route[1])) {
             if (player.getTags().contains(DELIVERED)) {
                 player.sendSystemMessage(Component.literal("出海钟敲响了。信标从今夜开始改用矮灯罩。"));
             } else {
@@ -141,7 +170,7 @@ public final class CoastalWalk {
             }
             return 1;
         }
-        if (near(player, SITES[4])) {
+        if (near(player, route[4])) {
             if (player.removeTag(JOURNAL)) {
                 player.addTag(DELIVERED);
                 var reward = new ItemStack(Items.LANTERN);
@@ -197,9 +226,17 @@ public final class CoastalWalk {
                 set(level, p.above(y), window ? Blocks.GLASS.defaultBlockState() : wall && !door
                         ? Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState() : Blocks.AIR.defaultBlockState());
             }
-            set(level, p.above(4), Blocks.DARK_OAK_PLANKS.defaultBlockState());
-            int roof = 3 - Math.abs(dz);
-            if (roof > 0) set(level, p.above(4 + roof), Blocks.DARK_OAK_SLAB.defaultBlockState());
+            if (Math.abs(dx) == 4) {
+                for (int y = 4; y < 8 - Math.abs(dz); y++) {
+                    set(level, p.above(y), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState());
+                }
+            }
+        }
+        for (int dx = -5; dx <= 5; dx++) for (int dz = -4; dz <= 4; dz++) {
+            BlockState roof = dz == 0 ? Blocks.DARK_OAK_PLANKS.defaultBlockState()
+                    : Blocks.DARK_OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING,
+                            dz < 0 ? Direction.SOUTH : Direction.NORTH);
+            set(level, anchor.offset(dx, 8 - Math.abs(dz), dz), roof);
         }
         set(level, anchor.above(), Blocks.BELL.defaultBlockState());
         post(level, anchor.east(6));
@@ -213,7 +250,7 @@ public final class CoastalWalk {
 
     private static void dock(ServerLevel level) {
         var shore = SITES[4].ground(level);
-        for (int d = 1; d <= 50; d++) {
+        for (int d = 1; d <= 35; d++) {
             var p = shore.north(d);
             int surface = ground(level, p.getX(), p.getZ()).getY();
             if (surface > shore.getY() + 1) continue;
@@ -227,6 +264,9 @@ public final class CoastalWalk {
                     }
                 }
             }
+        }
+        for (int offset = -9; offset <= 4; offset++) for (int z = -36; z <= -33; z++) {
+            set(level, shore.offset(offset, 0, z), Blocks.SPRUCE_PLANKS.defaultBlockState());
         }
     }
 

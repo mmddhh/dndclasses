@@ -55,8 +55,8 @@ public final class TerrainBiomeSource extends BiomeSource {
     public TerrainColumns bindWorld(long seed, java.nio.file.Path saveRoot) {
         if (usesWorldSeed()) {
             TectonicSnapshot map = TectonicSnapshot.loadOrGenerate(saveRoot, seed);
-            columns = new TerrainColumns(seed, map);
-            TectonicWorldAtlas.schedule(saveRoot, seed, map);
+            columns = new TerrainColumns(seed, map, style);
+            if (style != TerrainStyle.COASTAL_WALK) TectonicWorldAtlas.schedule(saveRoot, seed, map);
         } else if (style == TerrainStyle.DRAGON) {
             columns = columnsForSeed(seed);
             DragonTerrainAtlas.schedule(saveRoot, seed);

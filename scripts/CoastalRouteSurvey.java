@@ -19,6 +19,10 @@ public final class CoastalRouteSurvey {
             snapshot = TectonicSnapshot.read(in);
         }
         var survey = new CoastalRouteSurvey(snapshot, new TerrainColumns(seed, snapshot));
+        if (args.length == 3 && args[2].equals("compare")) {
+            survey.compare(new CoastalRouteSurvey(snapshot, new TerrainColumns(seed, snapshot, TerrainStyle.COASTAL_WALK)));
+            return;
+        }
         if (args.length == 3 && args[2].equals("walk")) {
             survey.walk();
             return;
@@ -30,6 +34,38 @@ public final class CoastalRouteSurvey {
 
     private final TectonicSnapshot snapshot;
     private final TerrainColumns terrain;
+
+    private void compare(CoastalRouteSurvey revised) {
+        int[] stops = {CoastalLandscape.START_Z, CoastalLandscape.SIGNAL_Z, CoastalLandscape.PASS_Z,
+                CoastalLandscape.LOOKOUT_Z, CoastalLandscape.PORT_Z};
+        int[] oldStops = {27764, 27124, 27028, 26996, 26484};
+        for (int i = 0; i < stops.length; i++) {
+            int z = stops[i];
+            Point original = point(14320, oldStops[i]);
+            Point updated = revised.point(CoastalLandscape.trailX(z), z);
+            System.out.printf("Stop %d original %s / revised %s | visible bay within 320 blocks: %d / %d%n",
+                    i + 1, original, updated, bayViews(original), revised.bayViews(updated));
+        }
+        int wet = 0, steep = 0;
+        for (int z = stops[4]; z < stops[0]; z++) {
+            Point a = revised.point(CoastalLandscape.trailX(z), z);
+            Point b = revised.point(CoastalLandscape.trailX(z + 1), z + 1);
+            if (!a.dry()) wet++;
+            if (Math.abs(a.y() - b.y()) > 1) steep++;
+        }
+        System.out.printf("Revised centerline: %d wet columns, %d steps above 1 before harbor stair%n", wet, steep);
+    }
+
+    private int bayViews(Point p) {
+        int visible = 0;
+        for (int z = 26164; z < CoastalLandscape.PORT_Z; z += 8) {
+            for (int x = 14120; x <= 14520; x += 8) {
+                if (Math.hypot(p.x() - x, p.z() - z) <= 320
+                        && snapshot.sample(x, z).ocean() && visible(p, x, z)) visible++;
+            }
+        }
+        return visible;
+    }
 
     private void walk() {
         int x = 14320;

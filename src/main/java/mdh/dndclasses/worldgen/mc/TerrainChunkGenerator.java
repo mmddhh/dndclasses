@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import mdh.dndclasses.worldgen.terrain.TerrainColumns;
 import mdh.dndclasses.worldgen.terrain.TerrainBiomeSource;
+import mdh.dndclasses.worldgen.terrain.TerrainStyle;
 import mdh.dndclasses.worldgen.terrain.WorldTopology;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -116,6 +117,10 @@ public final class TerrainChunkGenerator extends ChunkGenerator {
     public boolean usesDragonTerrain() {
         return biomeSource instanceof TerrainBiomeSource terrainBiomes
                 && terrainBiomes.style() == mdh.dndclasses.worldgen.terrain.TerrainStyle.DRAGON;
+    }
+
+    public boolean usesCoastalWalk() {
+        return columns.style() == TerrainStyle.COASTAL_WALK;
     }
 
     public void bindWorld(long seed, java.nio.file.Path saveRoot) {

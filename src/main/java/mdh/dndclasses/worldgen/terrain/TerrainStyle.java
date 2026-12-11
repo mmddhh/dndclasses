@@ -3,13 +3,20 @@ package mdh.dndclasses.worldgen.terrain;
 /** Selects a world preset's independent terrain model. */
 public enum TerrainStyle {
     INITIAL,
-    DRAGON;
+    DRAGON,
+    COASTAL_WALK;
 
     public static TerrainStyle parse(String id) {
-        return "dragon".equalsIgnoreCase(id) ? DRAGON : INITIAL;
+        if ("dragon".equalsIgnoreCase(id)) return DRAGON;
+        if ("coastal_walk".equalsIgnoreCase(id)) return COASTAL_WALK;
+        return INITIAL;
     }
 
     public String id() {
-        return this == DRAGON ? "dragon" : "initial";
+        return switch (this) {
+            case INITIAL -> "initial";
+            case DRAGON -> "dragon";
+            case COASTAL_WALK -> "coastal_walk";
+        };
     }
 }

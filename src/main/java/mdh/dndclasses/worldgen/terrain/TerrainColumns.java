@@ -47,8 +47,12 @@ public final class TerrainColumns {
     }
 
     TerrainColumns(long seed, TectonicSnapshot snapshot) {
+        this(seed, snapshot, TerrainStyle.INITIAL);
+    }
+
+    TerrainColumns(long seed, TectonicSnapshot snapshot, TerrainStyle style) {
         this(seed, snapshot, Geomorphology.FULL,
-                snapshot == null ? null : new TectonicValleys(snapshot), TerrainStyle.INITIAL);
+                snapshot == null ? null : new TectonicValleys(snapshot), style);
     }
 
     TerrainColumns(long seed, TectonicSnapshot snapshot, Geomorphology geomorphology, TectonicValleys valleys) {
@@ -261,7 +265,11 @@ public final class TerrainColumns {
     }
 
     private Column sample(int x, int z, Cache local) {
-        if (snapshot != null) return tectonicColumn(x, z, null);
+        if (snapshot != null) {
+            Column column = tectonicColumn(x, z, null);
+            return style == TerrainStyle.COASTAL_WALK && seed == CoastalLandscape.SEED
+                    ? CoastalLandscape.shape(x, z, column, mountains) : column;
+        }
         int ground = surface(x, z, local);
         int water = ground < SEA_LEVEL ? SEA_LEVEL : MIN_Y - 1;
         RegionalHydrology.Hit hit = RegionalHydrology.hit(x, z, seed, ground, style);

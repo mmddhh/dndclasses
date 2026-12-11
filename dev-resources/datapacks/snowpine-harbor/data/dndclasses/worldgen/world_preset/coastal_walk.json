@@ -1,0 +1,23 @@
+{
+  "dimensions": {
+    "minecraft:overworld": {
+      "type": "dndclasses:dnd_overworld",
+      "generator": {
+        "type": "dndclasses:terrain",
+        "biome_source": {
+          "type": "dndclasses:terrain_biomes",
+          "tectonic_snapshot": "world_seed_v1",
+          "terrain_mode": "coastal_walk"
+        }
+      }
+    },
+    "minecraft:the_nether": {
+      "type": "minecraft:the_nether",
+      "generator": {"type": "minecraft:noise", "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:nether"}, "settings": "minecraft:nether"}
+    },
+    "minecraft:the_end": {
+      "type": "minecraft:the_end",
+      "generator": {"type": "minecraft:noise", "biome_source": {"type": "minecraft:the_end"}, "settings": "minecraft:end"}
+    }
+  }
+}

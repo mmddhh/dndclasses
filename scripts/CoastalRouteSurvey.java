@@ -19,6 +19,10 @@ public final class CoastalRouteSurvey {
             snapshot = TectonicSnapshot.read(in);
         }
         var survey = new CoastalRouteSurvey(snapshot, new TerrainColumns(seed, snapshot));
+        if (args.length == 3 && args[2].equals("walk")) {
+            survey.walk();
+            return;
+        }
         for (int i = 2; i + 1 < args.length; i += 2) {
             survey.search(Integer.parseInt(args[i]), Integer.parseInt(args[i + 1]));
         }
@@ -26,6 +30,45 @@ public final class CoastalRouteSurvey {
 
     private final TectonicSnapshot snapshot;
     private final TerrainColumns terrain;
+
+    private void walk() {
+        int x = 14320;
+        int water = 0, steep = 0, maxStep = 0;
+        for (int z = 26485; z <= 27764; z++) {
+            var point = point(x, z);
+            if (!point.dry()) water++;
+            int step = Math.abs(point.y() - point(x, z - 1).y());
+            if (step > 1) {
+                steep++;
+                if (steep <= 25) System.out.printf("step %d at z=%d%n", step, z);
+            }
+            maxStep = Math.max(maxStep, step);
+        }
+        System.out.printf("Centerline: %d wet columns, %d steps above 1, max %d%n", water, steep, maxStep);
+        for (int z : new int[]{27764, 27124, 27028, 26996, 26484, 26464, 26448, 26434}) {
+            var p = point(x, z);
+            int visibleSea = 0;
+            for (int dx = -240; dx <= 240; dx += 40) {
+                for (int dz = -320; dz <= -64; dz += 32) {
+                    if (snapshot.sample(x + dx, z + dz).ocean() && visible(p, x + dx, z + dz)) visibleSea++;
+                }
+            }
+            System.out.printf("%s dry=%s ocean=%s sea sight lines=%d%n", p, p.dry(), snapshot.sample(x, z).ocean(), visibleSea);
+        }
+    }
+
+    private boolean visible(Point from, int x, int z) {
+        int steps = (int) Math.hypot(from.x() - x, from.z() - z) / 4;
+        double eye = from.y() + 2.6;
+        for (int i = 1; i < steps; i++) {
+            double t = i / (double) steps;
+            int rx = (int) Math.round(from.x() + t * (x - from.x()));
+            int rz = (int) Math.round(from.z() + t * (z - from.z()));
+            if (terrain.sample(rx, rz).ground() + 1 > eye + t * (TerrainColumns.SEA_LEVEL + 0.3 - eye))
+                return false;
+        }
+        return true;
+    }
 
     private CoastalRouteSurvey(TectonicSnapshot snapshot, TerrainColumns terrain) {
         this.snapshot = snapshot;

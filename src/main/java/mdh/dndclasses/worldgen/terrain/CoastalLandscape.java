@@ -9,7 +9,7 @@ public final class CoastalLandscape {
     public static final int START_Z = 27764;
     public static final int SIGNAL_Z = 27212;
     public static final int PASS_Z = 27028;
-    public static final int LOOKOUT_Z = 26736;
+    public static final int LOOKOUT_Z = 26644;
     public static final int PORT_Z = 26484;
 
     // Control points are ordered from the harbor to the inland trailhead.

@@ -44,7 +44,7 @@ public final class CoastalWalk {
             facing(CoastalLandscape.START_Z, 14343, 27517, -17, "林谷入口"),
             facing(CoastalLandscape.SIGNAL_Z, 14297, 27106, -9, "雪林信标"),
             facing(CoastalLandscape.PASS_Z, 14336, 27212, 12, "回望山口"),
-            facing(CoastalLandscape.LOOKOUT_Z, 14318, 26434, 12, "望海山肩"),
+            facing(CoastalLandscape.LOOKOUT_Z, 14320, 26434, 12, "望海山肩"),
             facing(CoastalLandscape.PORT_Z, 14313, 26454, 3, "松雪港")
     };
     private static final String JOURNAL = "dndclasses_coastal_signal_log";

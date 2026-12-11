@@ -54,6 +54,11 @@ public final class CoastalRouteSurvey {
             if (Math.abs(a.y() - b.y()) > 1) steep++;
         }
         System.out.printf("Revised centerline: %d wet columns, %d steps above 1 before harbor stair%n", wet, steep);
+        for (int z = CoastalLandscape.PORT_Z + 16; z <= CoastalLandscape.LOOKOUT_Z; z += 16) {
+            var p = revised.point(CoastalLandscape.trailX(z), z);
+            int views = revised.bayViews(p);
+            if (views > 0) System.out.printf("Bay visible along coast descent: %s (%d targets)%n", p, views);
+        }
     }
 
     private int bayViews(Point p) {

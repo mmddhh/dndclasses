@@ -76,6 +76,13 @@ public final class CoastalWalk {
         pending.add(() -> snowGrove(level));
         pending.add(() -> cabin(level, SITES[4].ground(level).west(7)));
         pending.add(() -> dock(level));
+        pending.add(() -> {
+            BlockPos a = ground(level, X, 26512);
+            BlockPos b = ground(level, X, 26511);
+            if (Math.abs(a.getY() - b.getY()) == 2) {
+                set(level, a.getY() < b.getY() ? a : b, Blocks.COBBLESTONE.defaultBlockState());
+            }
+        });
         for (int z = SITES[4].z(); z <= SITES[0].z(); z += 12) {
             // Cairns are deliberately sparse: they guide the player through the saddle without
             // replacing the hillside with a road cut. The centers alternate in a shallow curve.
@@ -121,6 +128,10 @@ public final class CoastalWalk {
         if (!valid(source)) return 0;
         var player = source.getPlayerOrException();
         var level = source.getLevel();
+        if (!level.getBlockState(SITES[0].ground(level).below(2)).is(Blocks.LODESTONE)) {
+            source.sendFailure(Component.literal("请先用 /coastalwalk install 安装样板，并等待完成提示。"));
+            return 0;
+        }
         if (near(player, SITES[1])) {
             if (player.getTags().contains(DELIVERED)) {
                 player.sendSystemMessage(Component.literal("出海钟敲响了。信标从今夜开始改用矮灯罩。"));
@@ -138,6 +149,8 @@ public final class CoastalWalk {
                 level.playSound(null, player.blockPosition(), net.minecraft.sounds.SoundEvents.BELL_BLOCK,
                         net.minecraft.sounds.SoundSource.BLOCKS, 1f, 1f);
                 player.sendSystemMessage(Component.literal("值守人敲了一声钟：‘怪不得船看不见山口。灯给你，回山时照着脚下。’"));
+            } else if (player.getTags().contains(DELIVERED)) {
+                player.sendSystemMessage(Component.literal("码头已收到巡检记录。船夫在等今晚的第一盏山灯。"));
             } else {
                 player.sendSystemMessage(Component.literal("值守人正在记录船期。山上的信标还需要巡查。"));
             }

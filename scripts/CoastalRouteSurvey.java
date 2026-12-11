@@ -45,12 +45,13 @@ public final class CoastalRouteSurvey {
             maxStep = Math.max(maxStep, step);
         }
         System.out.printf("Centerline: %d wet columns, %d steps above 1, max %d%n", water, steep, maxStep);
-        for (int z : new int[]{27764, 27124, 27028, 26996, 26484, 26464, 26448, 26434}) {
+        for (int z : new int[]{27764, 27124, 27028, 26996, 26964, 26932, 26900, 26868, 26484}) {
             var p = point(x, z);
             int visibleSea = 0;
             for (int dx = -240; dx <= 240; dx += 40) {
                 for (int dz = -320; dz <= -64; dz += 32) {
-                    if (snapshot.sample(x + dx, z + dz).ocean() && visible(p, x + dx, z + dz)) visibleSea++;
+                    int seaZ = 26484 + dz;
+                    if (snapshot.sample(x + dx, seaZ).ocean() && visible(p, x + dx, seaZ)) visibleSea++;
                 }
             }
             System.out.printf("%s dry=%s ocean=%s sea sight lines=%d%n", p, p.dry(), snapshot.sample(x, z).ocean(), visibleSea);
